@@ -46,7 +46,7 @@ Apple computers; no Apple software is included here, and what you install is you
 ## What this fork changes
 
 Every change is in this repository's git history, after upstream commit `316a703` (29 December 2026):
-the `mac` command, the app's name and icon, how the mouse wheel reaches macOS, and this page. (`windfall` is the
+the `mac` command, the app's name and icon, how games lock the mouse, and this page. (`windfall` is the
 command's old name, and still works.) Upstream's own page is
 [README.md](../README.md). `./mac update`
 merges upstream's newer work and rebuilds; use it instead of `reims-ctl update`.

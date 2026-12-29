@@ -22,8 +22,8 @@ Apple Silicon macOS on an ordinary Linux PC
 
 In the Mac's window, Ctrl+Alt+M locks the mouse for a game that doesn't lock it, and lets it go again.
 The Mac is called "mac". Set MAC_VM to use another name.
-One notch of the mouse wheel scrolls 40 points. Set MAC_WHEEL to another distance, or to 0 for
-upstream's own wheel handling, when you run new or start.
+The mouse wheel scrolls smoothly. If it does nothing, set MAC_WHEEL=40 when you run start: each notch
+then scrolls 40 points at once.
 H
 }
 
@@ -71,8 +71,8 @@ check() {
   if ((bad)); then echo; echo "Fix the lines marked \"no\", then run this again."; else echo; echo "This PC looks able to run it."; fi
   return $bad
 }
-# On one PC (macOS 27.3.1) the wheel did nothing the way upstream sends it, so it goes by the pointer device's own scrolling.
-WHEEL=REIMS_VGPU_WINDOW_WHEEL_POINTS=${MAC_WHEEL:-${WINDFALL_WHEEL:-40}}
+# Empty removes it from the Mac's settings, where an earlier version of this file stored 40: upstream's smooth wheel.
+WHEEL=REIMS_VGPU_WINDOW_WHEEL_POINTS=${MAC_WHEEL:-${WINDFALL_WHEEL:-}}
 installed() { [[ -d ${XDG_DATA_HOME:-$HOME/.local/share}/reims-ctl/vms/$NAME ]]; }
 need() { command -v reims-ctl >/dev/null || { echo "Run  ./mac setup       first." >&2; exit 1; }; }
 
