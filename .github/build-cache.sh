@@ -22,7 +22,8 @@ packages() {
   local apt_pkgs=()
   eval "$(sed -n '/^apt_pkgs=(/,/)$/p' "$ROOT/scripts/install-ctl.sh")"
   ((${#apt_pkgs[@]} > 20)) || { echo "build-cache.sh: install-ctl.sh lists no packages" >&2; exit 1; }
-  apt-get install -y "${apt_pkgs[@]}" libbz2-dev >&2
+  # zstd: with it GitHub packs the cache on all cores, and gzip on one.
+  apt-get install -y "${apt_pkgs[@]}" libbz2-dev zstd >&2
   dpkg-query -W | sha256sum | cut -c1-16
 }
 
