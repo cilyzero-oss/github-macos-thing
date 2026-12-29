@@ -1016,8 +1016,7 @@ fn a_settle_counts_the_time_the_guest_answers() {
 
 /// No lock's settle is over while the guest takes nothing, however long it hides its cursor; once
 /// it takes the asks it is, with nothing else on the ring, its `VBLANK` off and its pointer still
-/// (the refreshes look), and the device then asks no more. A show of the hidden cursor ends it, a
-/// move of one in sight does not
+/// (the refreshes look), and the device then asks no more. A show of the cursor ends it
 #[test]
 fn a_settle_waits_for_a_guest_that_takes_nothing() {
     let mut rig = hidden_rig();
@@ -1056,8 +1055,7 @@ fn a_settle_waits_for_a_guest_that_takes_nothing() {
     moved_past_asks(&mut rig, cursor_of(0, 1, 1, true));
     assert!(!link.settled() && settle(&rig).is_none(), "shown");
     link.settle(wanted);
-    moved_past_asks(&mut rig, cursor_of(0, 2, 1, true));
-    assert!(settle(&rig).is_some(), "shown all along, it settles too");
+    assert!(settle(&rig).is_none(), "nothing to settle while it shows");
 }
 
 /// [`moved`], with a settle's asks among the events.

@@ -42,10 +42,12 @@
 //! clicks back gets the guest's mouse again. On the desktop, where the guest shows its cursor, the
 //! pointer stays the absolute one, exact.
 //!
-//! A game may also hold the cursor still in sight, as one does that turns its camera while the
-//! right button is held: the window sees the guest's cursor stay where it is under the pointer's
-//! moves, and drives the guest's mouse until the cursor moves again ([`Game::begin_pinned`], added
-//! in this fork).
+//! Two more ways in are this fork's. A press of the right button goes to the guest's own mouse, and
+//! as the pointer moves with it held, it drives that mouse at once: a game that turns its camera so
+//! may take the cursor off the mouse and leave it in sight, which nothing tells the window, and
+//! which only a mouse's motion shows, as the tablet moves the cursor all the same. Where the guest's
+//! cursor goes along, the pointer is the window's again ([`Game::begin_probe`]). And the person may
+//! lock the pointer by hand, whatever the guest's cursor does ([`Game::by_hand`]).
 //!
 //! A button goes up by the route it went down by: one pressed while the guest's mouse is driven
 //! goes down and up through it, one pressed before through the tablet, whenever each comes up
@@ -101,27 +103,23 @@ const LATE_HIDES_NS: u64 = 2_000_000_000;
 /// in the game's chat, which hides the cursor too, still settles as typing.
 const BACK_IN_GAME_NS: u64 = 500_000_000;
 
-/// How long the guest's cursor stays where it is, the pointer moving away from it and the guest
-/// answering, before the pointer drives the guest's mouse ([`Game::begin_pinned`]), with a button
-/// held (added in this fork).
-const PINNED_HELD_NS: u64 = 100_000_000;
+/// How far the pointer goes with the right button held, in the window's points, before it drives the
+/// guest's mouse ([`Game::begin_probe`], added in this fork): a click stays one.
+const PROBE_FROM: f64 = 3.0;
 
-/// [`PINNED_HELD_NS`] with no button held.
-const PINNED_NS: u64 = 250_000_000;
+/// How far a cursor goes that stays where it is, in the window's points: a pixel's rounding.
+const STILL_WITHIN: f64 = 2.0;
 
-/// How far from the guest's cursor, in the window's points, the pointer has to be for the cursor
-/// not to follow it.
-const PINNED_FAR: f64 = 24.0;
+/// How long the guest's cursor goes along with its mouse before it is taken for the desktop's: a
+/// game takes it off the mouse a frame or a few after the press.
+const GOES_ALONG_NS: u64 = 300_000_000;
 
-/// How far a cursor held in place may go, in the window's points: a pixel's rounding.
-const PINNED_NEAR: f64 = 2.0;
+/// How long of moves a cursor stays where it is before it is held there: past the time between two
+/// reports of a slow guest.
+const STAYS_NS: u64 = 120_000_000;
 
-/// How long a cursor that was held in place is away from there before it is the pointer's again: a
-/// game that puts it back at each frame shows it elsewhere for a moment.
-const UNPINNED_NS: u64 = 60_000_000;
-
-/// How far away, in the window's points, it is the pointer's again at once.
-const UNPINNED_FAR: f64 = 100.0;
+/// How far from the pointer the guest's cursor is behind it, for the log ([`Watch`]).
+const BEHIND: f64 = 24.0;
 
 /// The most of the time between two moves that counts as time the pointer moved: a mouse reports
 /// each 8 ms or less while it moves, and a window hears of it once a frame at the least.
@@ -281,20 +279,6 @@ fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.0 - b.0).hypot(a.1 - b.1)
 }
 
-/// The guest's cursor, shown and staying at one place while the pointer moves away from it
-/// ([`Game::begin_pinned`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Still {
-    /// Where the cursor stays, in the window's points.
-    at: (f64, f64),
-    /// When the pointer last moved.
-    last: MonoTime,
-    /// How long the pointer has moved away from it, in nanoseconds; `None` until it is far.
-    moved: Option<u64>,
-    /// The cursor was elsewhere at the last move.
-    left: bool,
-}
-
 /// What the guest's cursor did under a stretch of the pointer's moves that locked nothing, for the
 /// log ([`Game::watch`], added in this fork): distances alone, in the window's points.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -323,7 +307,7 @@ impl Watch {
     /// was held, or the cursor was hidden or far from the pointer half of the time.
     fn line(&self, now: MonoTime) -> Option<String> {
         let odd = 2 * (self.hidden + self.behind) >= self.moves;
-        (self.pointer >= PINNED_FAR && (self.pressed || odd)).then(|| {
+        (self.pointer >= BEHIND && (self.pressed || odd)).then(|| {
             format!(
                 "no lock in {:.0} ms of moves, {}: the pointer went {:.0} points, the guest's cursor \
                  {:.0}; of {} moves it was hidden at {}, far from the pointer at {}, where it began \
@@ -347,29 +331,42 @@ const WATCHED_LOGGED: u64 = 300;
 /// The lines of [`Watch`] logged so far.
 static WATCHED: AtomicU64 = AtomicU64::new(0);
 
-/// The guest's cursor held in place while the pointer drives the guest's mouse.
+/// The guest's cursor in sight while the pointer drives the guest's mouse with the right button
+/// held ([`Game::begin_probe`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Pin {
-    /// Where, in the window's points.
-    at: (f64, f64),
-    /// Since when it is elsewhere, while it is.
-    away: Option<MonoTime>,
+struct Probe {
+    /// Where the cursor was last, in the window's points, `None` before it was seen.
+    at: Option<(f64, f64)>,
+    /// Since when it goes along, while it does.
+    along: Option<MonoTime>,
+    /// How long of moves it has stayed where it is, in nanoseconds, up to `last`.
+    stayed: u64,
+    last: MonoTime,
 }
 
-impl Pin {
-    /// Whether the cursor, at `cursor` at `now`, is still held in place.
+impl Probe {
+    /// Whether the cursor, at `cursor` at `now`, may still be held in place.
     fn holds(&mut self, cursor: Option<(f64, f64)>, now: MonoTime) -> bool {
         let Some(cursor) = cursor else {
             return false;
         };
-        let far = apart(cursor, self.at);
-        if far <= PINNED_NEAR {
-            self.away = None;
-            return true;
+        let since = now.saturating_duration_since(self.last).as_nanos();
+        let since = u64::try_from(since).unwrap_or(u64::MAX).min(MOVE_COUNTS_NS);
+        self.last = now;
+        let at = *self.at.get_or_insert(cursor);
+        if apart(cursor, at) > STILL_WITHIN {
+            self.at = Some(cursor);
+            self.stayed = 0;
+            self.along.get_or_insert(now);
+        } else {
+            self.stayed = self.stayed.saturating_add(since);
+            if self.stayed >= STAYS_NS {
+                self.along = None;
+            }
         }
-        let since = *self.away.get_or_insert(now);
-        far < UNPINNED_FAR
-            && now.saturating_duration_since(since) < Duration::from_nanos(UNPINNED_NS)
+        self.along.is_none_or(|along| {
+            now.saturating_duration_since(along) < Duration::from_nanos(GOES_ALONG_NS)
+        })
     }
 }
 
@@ -401,13 +398,13 @@ pub struct Game {
     /// When the guest last showed its cursor while the pointer drove its mouse
     /// ([`BACK_IN_GAME_NS`]).
     shown_at: Option<MonoTime>,
-    /// The guest's cursor staying where it is under the pointer's moves ([`Self::begin_pinned`]).
-    still: Option<Still>,
-    /// The cursor held in place, while the pointer drives the guest's mouse for that.
-    pin: Option<Pin>,
-    /// Where the cursor was held as the person pressed the release chord: it is the tablet's
-    /// until it goes elsewhere, or the person comes back to the window ([`Self::returned`]).
-    released_pin: Option<(f64, f64)>,
+    /// Where the right button went down through the guest's mouse, in the window's points, until the
+    /// pointer drives that mouse for it ([`Self::begin_probe`]).
+    armed: Option<(f64, f64)>,
+    /// The cursor in sight, while the pointer drives the guest's mouse for that.
+    probe: Option<Probe>,
+    /// The person locked the pointer ([`Self::by_hand`]).
+    by_hand: bool,
     /// Since when the person holds a button the tablet has, while they do ([`Self::pressed`]).
     pressed: Option<MonoTime>,
     /// The stretch of moves under way that has locked nothing ([`Self::watch`]).
@@ -510,86 +507,100 @@ impl Game {
         if !moves.go_on(hidden) || !motion.settled() {
             return None;
         }
-        self.held = Some(Lock::begin(point, "hidden", hidden));
-        self.rest = (0.0, 0.0);
-        self.watch = None;
-        self.moves = None;
+        self.lock(point, "hidden", hidden);
         Some(Hold::Raw)
     }
 
-    /// Whether the host's pointer, moved to `point`, begins to drive the guest's mouse `motion`
-    /// because the guest shows its cursor and holds it still at `cursor`, both in the window's
-    /// points (added in this fork): a game that turns its camera while a button is held, or in a
-    /// mode of its own, may take the cursor off the mouse and leave it in sight, so no hide tells
-    /// of it. The tablet has the pointer until then. It begins once the pointer has moved, away
-    /// from the cursor, for [`PINNED_HELD_NS`] (`pressed`: a button is held) or [`PINNED_NS`], in
-    /// which the guest answered for as long. Where it was the guest that was slow, the cursor goes
-    /// on and the pointer is the window's again ([`Self::shown`]).
-    pub(crate) fn begin_pinned(
+    /// The right button went down at `point`, in the window's points, the tablet having the pointer:
+    /// it goes down through the guest's mouse `motion`, so that the moves with it held are that
+    /// mouse's too ([`Self::begin_probe`]; added in this fork). Whether it did: not where the guest
+    /// takes no motion.
+    pub(crate) fn arm(
+        &mut self,
+        motion: &dyn PointerMotion,
+        bit: u32,
+        point: (f64, f64),
+        now: MonoTime,
+    ) -> bool {
+        if self.held.is_some() || self.refused || !motion.moved((0, 0), 0, self.buttons | bit) {
+            return false;
+        }
+        self.buttons |= bit;
+        self.armed = Some(point);
+        self.pressed = Some(now);
+        true
+    }
+
+    /// Whether the host's pointer, moved to `point` with the right button held through the guest's
+    /// mouse, begins to drive that mouse, once a press (added in this fork). A game that took the
+    /// cursor off the mouse keeps it in place then, and turns its camera; the desktop's goes along,
+    /// and the pointer is the window's again, over it ([`Self::shown`]).
+    pub(crate) fn begin_probe(
         &mut self,
         motion: &dyn PointerMotion,
         point: (f64, f64),
-        cursor: Option<(f64, f64)>,
-        pressed: bool,
         now: MonoTime,
     ) -> Option<Hold> {
-        let cursor = cursor.filter(|_| motion.hidden_for().is_none());
-        let (false, false, Some(cursor)) = (self.held.is_some(), self.refused, cursor) else {
-            self.still = None;
-            return None;
-        };
-        if let Some(at) = self.released_pin {
-            if apart(cursor, at) <= PINNED_NEAR {
-                return None;
-            }
-            self.released_pin = None;
-        }
-        let still = match &mut self.still {
-            // A game that puts the cursor back each frame shows it elsewhere now and then.
-            Some(still) if apart(cursor, still.at) > PINNED_NEAR && !still.left => {
-                still.left = true;
-                still.last = now;
-                return None;
-            }
-            Some(still) if apart(cursor, still.at) <= PINNED_NEAR => still,
-            still => {
-                *still = Some(Still {
-                    at: cursor,
-                    last: now,
-                    moved: None,
-                    left: false,
-                });
-                return None;
-            }
-        };
-        still.left = false;
-        let since = now.saturating_duration_since(still.last).as_nanos();
-        let since = u64::try_from(since).unwrap_or(u64::MAX);
-        still.last = now;
-        if apart(point, still.at) < PINNED_FAR {
-            still.moved = None;
+        let from = self.armed?;
+        if self.held.is_some() || self.refused || apart(point, from) < PROBE_FROM {
             return None;
         }
-        let wanted = if pressed { PINNED_HELD_NS } else { PINNED_NS };
-        let Some(moved) = &mut still.moved else {
-            still.moved = Some(0);
-            motion.settle(wanted);
-            return None;
-        };
-        *moved = moved.saturating_add(since.min(MOVE_COUNTS_NS));
-        if *moved < wanted || !motion.settled() {
+        if motion.hidden_for().is_some() {
             return None;
         }
-        self.held = Some(Lock::begin(point, "held still", *moved));
-        self.pin = Some(Pin {
-            at: still.at,
-            away: None,
+        self.armed = None;
+        self.lock(point, "in sight, the right button held", 0);
+        self.probe = Some(Probe {
+            at: None,
+            along: None,
+            stayed: 0,
+            last: now,
         });
+        Some(Hold::Raw)
+    }
+
+    /// The person locks the pointer at `point`, or lets it go again (added in this fork): it drives
+    /// the guest's mouse whatever the guest's cursor does, for a game nothing tells the window of,
+    /// until they press the keys again, or the release chord, or the window loses the keyboard. A
+    /// lock of a game's own becomes theirs.
+    pub(crate) fn by_hand(
+        &mut self,
+        motion: &dyn PointerMotion,
+        point: (f64, f64),
+    ) -> Option<Hold> {
+        if self.by_hand {
+            let hold = self.end_for("the person let it go by hand");
+            self.released_hide = motion.hidden_for();
+            return hold;
+        }
+        self.by_hand = true;
+        self.probe = None;
+        if self.held.is_some() {
+            return None;
+        }
+        self.lock(point, "as it is, by the person's hand", 0);
+        Some(Hold::Raw)
+    }
+
+    /// The last button came up through the guest's mouse, its cursor at `cursor`: a lock that the
+    /// right button began ends ([`Self::begin_probe`]), where the guest shows its cursor.
+    pub(crate) fn let_up(&mut self, cursor: Option<(f64, f64)>) -> Option<Hold> {
+        if self.buttons != 0 {
+            return None;
+        }
+        self.armed = None;
+        self.pressed = None;
+        self.probe.take()?;
+        let at = self.held.take()?.end("the right button came up");
+        Some(Hold::Unlock(cursor.unwrap_or(at)))
+    }
+
+    /// The pointer drives the guest's mouse from `point` on, its cursor `how` for `ns` nanoseconds.
+    fn lock(&mut self, point: (f64, f64), how: &str, ns: u64) {
+        self.held = Some(Lock::begin(point, how, ns));
         self.rest = (0.0, 0.0);
         self.watch = None;
-        self.still = None;
         self.moves = None;
-        Some(Hold::Raw)
     }
 
     /// The pointer moved to `point` and locked nothing, the guest's cursor at `cursor`, `None`
@@ -631,8 +642,8 @@ impl Game {
         };
         let went = apart(cursor, *watch.first.1.get_or_insert(cursor));
         watch.cursor = watch.cursor.max(went);
-        watch.still += u32::from(went <= PINNED_NEAR);
-        watch.behind += u32::from(apart(cursor, point) >= PINNED_FAR);
+        watch.still += u32::from(went <= STILL_WITHIN);
+        watch.behind += u32::from(apart(cursor, point) >= BEHIND);
         line
     }
 
@@ -683,7 +694,8 @@ impl Game {
             );
             let held = self.held.take()?;
             self.released_hide = motion.hidden_for();
-            self.pin = None;
+            self.probe = None;
+            self.by_hand = false;
             return Some(Hold::Unlock(held.end("the guest stands still")));
         }
         self.shown(motion, cursor)
@@ -702,9 +714,9 @@ impl Game {
         self.shown_by(motion, cursor, OsClock::new().now_mono())
     }
 
-    /// [`Self::shown`], at `now`. A cursor held in place ([`Self::begin_pinned`]) shows all the
-    /// while: the pointer is the window's again once the cursor goes elsewhere, and where the
-    /// guest hides it instead, at its next show.
+    /// [`Self::shown`], at `now`. A cursor in sight as the right button's lock began
+    /// ([`Self::begin_probe`]) leaves the lock until it goes along with the mouse; where the guest
+    /// hides it meanwhile, until the next show. The person's own lock ([`Self::by_hand`]) stays.
     fn shown_by(
         &mut self,
         motion: &dyn PointerMotion,
@@ -713,18 +725,21 @@ impl Game {
     ) -> Option<Hold> {
         let hidden = self.hidden_for(motion);
         if hidden.is_some() {
-            self.pin = None;
+            self.probe = None;
+            return None;
+        }
+        if self.by_hand {
             return None;
         }
         if self.held.is_some()
-            && let Some(pin) = &mut self.pin
+            && let Some(probe) = &mut self.probe
         {
-            if pin.holds(cursor, now) {
+            if probe.holds(cursor, now) {
                 return None;
             }
-            self.pin = None;
-            let held = self.held.take()?.end("the guest moves its cursor again");
-            return Some(Hold::Unlock(cursor.unwrap_or(held)));
+            self.probe = None;
+            let at = (self.held.take()?).end("the guest's cursor goes along with its mouse");
+            return Some(Hold::Unlock(cursor.unwrap_or(at)));
         }
         let held = self.held.take()?.end("the guest shows its cursor");
         self.shown_at = Some(now);
@@ -792,8 +807,9 @@ impl Game {
     fn end_for(&mut self, why: &str) -> Option<Hold> {
         self.refused = false;
         self.moves = None;
-        self.still = None;
-        self.pin = None;
+        self.armed = None;
+        self.probe = None;
+        self.by_hand = false;
         let held = self.held.take()?;
         Some(Hold::Unlock(held.end(why)))
     }
@@ -802,9 +818,7 @@ impl Game {
     /// guest's `motion`, the rest of that hide is the tablet's, with the keyboard regained or not,
     /// until the guest shows its cursor ([`Self::begin`]).
     pub fn released(&mut self, motion: Option<&dyn PointerMotion>) -> Option<Hold> {
-        let pin = self.pin.map(|pin| pin.at);
         let hold = self.end_for("the person pressed the release chord")?;
-        self.released_pin = pin;
         self.released_hide = motion.and_then(PointerMotion::hidden_for);
         Some(hold)
     }
@@ -814,14 +828,14 @@ impl Game {
     /// chord has the guest's mouse as they return, with no menu to open first.
     pub fn returned(&mut self) {
         self.released_hide = None;
-        self.released_pin = None;
     }
 
     /// The OS refused to lock the host's pointer: the pointer is the window's again, where it
     /// was held, and it does not try again until [`Self::end`].
     pub fn refused(&mut self) -> Option<Hold> {
         let held = self.held.take()?;
-        self.pin = None;
+        self.probe = None;
+        self.by_hand = false;
         self.refused = true;
         Some(Hold::Unlock(held.end("the OS refused the lock")))
     }
@@ -854,8 +868,6 @@ pub(crate) mod tests {
     /// the time its cursor is hidden.
     #[derive(Debug, Default)]
     pub(crate) struct Mouse {
-        /// The guest, its cursor shown, answered for as long as it was asked to.
-        pub(crate) answers: AtomicBool,
         pub(crate) hidden: Mutex<Option<u64>>,
         pub(crate) sent: Mutex<Sent>,
         pub(crate) scrolled: Mutex<Option<Scrolled>>,
@@ -878,9 +890,6 @@ pub(crate) mod tests {
         /// next to nothing of the time a guest did not answer in.
         fn settled(&self) -> bool {
             let hidden = *self.hidden.lock();
-            if hidden.is_none() {
-                return self.answers.load(Ordering::Relaxed);
-            }
             let mut settle = self.settle.lock();
             let (Some(now), Some((ns, since))) = (hidden, settle.as_mut()) else {
                 return false;
@@ -1511,77 +1520,85 @@ pub(crate) mod tests {
         assert_eq!(game.begin(&mouse, (6.0, 5.0)), Some(Hold::Raw));
     }
 
-    /// The pointer moves right by 5 points each 5 ms from `from` ms on, `n` times, the guest's
-    /// cursor where `cursor` says: how many ms in it began to drive the guest's mouse.
-    fn moves_over(
-        game: &mut Game,
-        mouse: &Mouse,
-        pressed: bool,
-        cursor: impl Fn(u64, (f64, f64)) -> (f64, f64),
-    ) -> Option<u64> {
-        (0..200).map(|n| n * 5).find(|&ms| {
-            let point = (100.0 + ms as f64, 100.0);
-            let now = MonoTime::from_nanos(KEY + ms * 1_000_000);
-            let cursor = cursor(ms, point);
-            (game.begin_pinned(mouse, point, Some(cursor), pressed, now)).is_some()
-        })
+    /// The right button's lock: the cursor `cursor` ms into it, each 8 ms: when it ended.
+    fn probed(game: &mut Game, mouse: &Mouse, cursor: impl Fn(u64) -> f64) -> Option<u64> {
+        let at = |ms: u64| MonoTime::from_nanos(KEY + ms * 1_000_000);
+        assert!(game.arm(mouse, 2, (100.0, 100.0), at(0)));
+        assert_eq!(
+            game.begin_probe(mouse, (101.0, 100.0), at(0)),
+            None,
+            "a click"
+        );
+        assert_eq!(
+            game.begin_probe(mouse, (104.0, 100.0), at(0)),
+            Some(Hold::Raw)
+        );
+        (0..250)
+            .map(|n| n * 8)
+            .find(|&ms| (game.shown_by(mouse, Some((100.0 + cursor(ms), 100.0)), at(ms))).is_some())
     }
 
-    /// A cursor in sight that stays where it is while the pointer moves is a game's, sooner with a
-    /// button held; one that a game puts back each frame too. One that follows, late or not, and
-    /// one of a guest that does not answer, is not
+    /// With the right button held the pointer drives the guest's mouse at once, and goes on where
+    /// the cursor stays, though it went along for a few frames first; it is the window's again
+    /// where the cursor goes along, once a press, and as the button comes up
     #[test]
-    fn a_cursor_held_still_in_sight_is_a_game_s() {
+    fn the_right_button_s_moves_lock_where_the_cursor_stays() {
         let mouse = Mouse::default();
-        mouse.answers.store(true, Ordering::Relaxed);
-        let begins = |pressed, cursor: &dyn Fn(u64, (f64, f64)) -> (f64, f64)| {
-            moves_over(&mut Game::new(), &mouse, pressed, cursor)
-        };
-        let still = |_, _| (100.0, 100.0);
-        assert_eq!(begins(true, &still), Some(125));
-        assert_eq!(begins(false, &still), Some(275));
-        let put_back = |ms: u64, p| if ms % 15 == 10 { p } else { (100.0, 100.0) };
-        assert!(begins(true, &put_back).is_some());
-        assert_eq!(begins(true, &|_, p| p), None, "it follows");
-        let late = |ms: u64, _| (100.0 + ms.saturating_sub(80) as f64, 100.0);
-        assert_eq!(begins(true, &late), None, "80 ms late");
-        mouse.answers.store(false, Ordering::Relaxed);
-        assert_eq!(begins(true, &still), None, "the guest stands still");
-    }
-
-    /// The pointer drives the guest's mouse while the cursor is held, a frame elsewhere included,
-    /// and is the window's again over the cursor once it goes; after the release chord it does not
-    /// begin again until the person comes back
-    #[test]
-    fn a_held_cursor_s_lock_ends_as_the_cursor_moves() {
-        const MS: u64 = 1_000_000;
-        let mouse = Mouse::default();
-        mouse.answers.store(true, Ordering::Relaxed);
-        let still = |_, _| (100.0, 100.0);
         let mut game = Game::new();
-        assert!(moves_over(&mut game, &mouse, true, still).is_some());
+        assert_eq!(probed(&mut game, &mouse, |_| 0.0), None, "it stays");
         assert_eq!(game.moved(&mouse, (7.0, 0.0), Some((100.0, 100.0))), None);
-        assert_eq!(mouse.take(), vec![((7, 0), 0, 0)]);
-        let mut shown =
-            |cursor, ms| game.shown_by(&mouse, Some(cursor), MonoTime::from_nanos(KEY + ms * MS));
-        assert_eq!(shown((110.0, 100.0), 2000), None, "one frame");
-        assert_eq!(shown((100.0, 100.0), 2016), None, "put back");
-        assert_eq!(shown((110.0, 100.0), 2100), None);
-        let at = (120.0, 100.0);
-        assert_eq!(shown(at, 2170), Some(Hold::Unlock(at)), "it goes");
-        assert!(!game.is_on());
+        assert_eq!(mouse.take(), vec![((0, 0), 0, 2), ((7, 0), 0, 2)]);
+        assert!(game.release(Some(&mouse), 2));
+        let up = game.let_up(Some((100.0, 100.0)));
+        assert_eq!(up, Some(Hold::Unlock((100.0, 100.0))));
 
-        assert!(moves_over(&mut game, &mouse, true, still).is_some());
-        assert!(game.released(Some(&mouse)).is_some());
-        assert_eq!(moves_over(&mut game, &mouse, true, still), None);
-        game.returned();
-        assert!(moves_over(&mut game, &mouse, true, still).is_some());
+        assert_eq!(
+            probed(&mut game, &mouse, |ms| ms.min(100) as f64),
+            None,
+            "a late game"
+        );
+        assert!(game.release(Some(&mouse), 2) && game.let_up(None).is_some());
 
-        // Hidden meanwhile, it is a hide's lock, until the next show.
-        mouse.hide_for(MS);
+        let along = probed(&mut game, &mouse, |ms| ms as f64);
+        assert!(
+            along.is_some_and(|ms| (300..340).contains(&ms)),
+            "{along:?}"
+        );
+        let now = MonoTime::from_nanos(KEY + 1_000_000_000);
+        assert_eq!(
+            game.begin_probe(&mouse, (300.0, 100.0), now),
+            None,
+            "once a press"
+        );
+        assert!(game.release(Some(&mouse), 2));
+        assert_eq!(game.let_up(None), None, "no lock to end");
+    }
+
+    /// The person's own lock holds whatever the guest's cursor does, until they let it go, press
+    /// the release chord or leave the window
+    #[test]
+    fn a_lock_by_hand_stays_until_the_person_ends_it() {
+        let mouse = Mouse::default();
+        let mut game = Game::new();
+        let at = (5.0, 5.0);
+        assert_eq!(game.by_hand(&mouse, at), Some(Hold::Raw));
+        assert_eq!(game.moved(&mouse, (900.0, 0.0), Some((50.0, 5.0))), None);
+        mouse.hide_for(1);
         assert_eq!(game.shown(&mouse, None), None);
         mouse.show();
-        assert!(game.shown(&mouse, Some((100.0, 100.0))).is_some());
+        assert_eq!(game.shown(&mouse, Some((60.0, 5.0))), None, "a menu");
+        assert_eq!(game.by_hand(&mouse, at), Some(Hold::Unlock(at)));
+        assert_eq!(game.by_hand(&mouse, at), Some(Hold::Raw));
+        assert_eq!(game.released(Some(&mouse)), Some(Hold::Unlock(at)));
+        assert_eq!(game.by_hand(&mouse, at), Some(Hold::Raw));
+        assert_eq!(game.end(), Some(Hold::Unlock(at)));
+
+        // A game's own lock becomes the person's.
+        assert_eq!(begun(&mut game, &mouse, at), Some(Hold::Raw));
+        assert_eq!(game.by_hand(&mouse, at), None);
+        mouse.show();
+        assert_eq!(game.shown(&mouse, None), None);
+        assert!(game.by_hand(&mouse, at).is_some());
     }
 
     /// A hide that begins with a button held is a game's at once, though the person types; one

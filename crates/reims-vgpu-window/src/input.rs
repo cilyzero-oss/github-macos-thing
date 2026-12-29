@@ -13,7 +13,7 @@ use reims_vgpu_vulkan::core::platform::os::{Clock as _, MonoTime};
 use reims_vgpu_vulkan::os::OsClock;
 
 use crate::beyond::{Back, Beyond, Hold, point_of};
-use crate::config::{PointerBeyond, PointerMotion, ScrollEvent, WindowCallbacks};
+use crate::config::{BUTTON_RIGHT, PointerBeyond, PointerMotion, ScrollEvent, WindowCallbacks};
 use crate::game::Game;
 use crate::geometry::{self, Rect};
 use crate::grab;
@@ -107,6 +107,8 @@ pub(crate) struct Guest {
     buttons: u32,
     /// The pointer event last sent.
     last: Option<PointerAt>,
+    /// Where the host's pointer last was over the image, in the window's points.
+    point: Option<(f64, f64)>,
     /// What to send, in order, since the host's callbacks last took it.
     pub(crate) out: Vec<ToHost>,
     /// The guest's own mouse, where the host gives it.
@@ -298,8 +300,17 @@ impl Guest {
             let events = self.keys.sync_modifiers(flags);
             self.send_keys(events);
         }
+        let now = OsClock::new().now_mono();
+        if bit == BUTTON_RIGHT
+            && self.buttons == 0
+            && !self.away.is_away()
+            && let (Some((point, _)), Some(motion)) = (over, self.motion.clone())
+            && self.game.arm(motion.as_ref(), bit, point, now)
+        {
+            return;
+        }
         if self.buttons == 0 {
-            self.game.pressed(Some(OsClock::new().now_mono()));
+            self.game.pressed(Some(now));
         }
         self.buttons |= bit;
         if self.away.is_away() {
@@ -318,7 +329,13 @@ impl Guest {
     /// ([`Hold::Free`]), and the guest's cursor stays where the drag left it, so the window's next
     /// move over the image is sent wherever it is.
     pub(crate) fn button_up(&mut self, bit: u32, at: &At) {
-        if self.game.release(self.motion.as_deref(), bit) || self.buttons & bit == 0 {
+        if self.game.release(self.motion.as_deref(), bit) {
+            if let Some(hold) = self.game.let_up(at.cursor_point()) {
+                self.game_ended(hold);
+            }
+            return;
+        }
+        if self.buttons & bit == 0 {
             return;
         }
         self.buttons &= !bit;
@@ -372,23 +389,23 @@ impl Guest {
         };
         let over = geometry::contains(at.image, point);
         self.game.swept(point, now);
+        if over {
+            self.point = Some(point);
+        }
         if keyboard
             && over
             && !self.stands
             && let Some(motion) = self.motion.clone()
-            && let Some(hold) = self.game.begin_at(motion.as_ref(), point, now).or_else(|| {
-                let pressed = self.buttons != 0;
-                let cursor = at.cursor_point();
-                self.game
-                    .begin_pinned(motion.as_ref(), point, cursor, pressed, now)
-            })
+            && let Some(hold) = (self.game.begin_at(motion.as_ref(), point, now))
+                .or_else(|| self.game.begin_probe(motion.as_ref(), point, now))
         {
             self.hold = Some(hold);
             return;
         }
         if keyboard && over {
             let cursor = at.cursor_point();
-            self.game.watch(point, cursor, self.buttons != 0, now);
+            let pressed = self.buttons | self.game.buttons() != 0;
+            self.game.watch(point, cursor, pressed, now);
         }
         if self.buttons != 0
             && !self.stands
@@ -471,6 +488,26 @@ impl Guest {
             && let Some(hold) = self.game.shown(motion.as_ref(), at.cursor_point())
         {
             self.game_ended(hold);
+        }
+    }
+
+    /// The person pressed the keys that lock the pointer by hand ([`Game::by_hand`]), or let it go:
+    /// where it last was over the image.
+    #[cfg_attr(
+        target_os = "macos",
+        allow(dead_code, reason = "the keys are Linux's and Windows' alone")
+    )]
+    pub(crate) fn lock_by_hand(&mut self) {
+        let (Some(motion), Some(point)) = (self.motion.clone(), self.point) else {
+            return;
+        };
+        if self.stands || self.away.is_away() {
+            return;
+        }
+        match self.game.by_hand(motion.as_ref(), point) {
+            Some(Hold::Raw) => self.hold = Some(Hold::Raw),
+            Some(hold) => self.game_ended(hold),
+            None => {}
         }
     }
 
@@ -561,7 +598,7 @@ pub(crate) mod tests {
     use reims_vgpu_vulkan::core::sync::Mutex;
 
     use super::*;
-    use crate::config::{BUTTON_LEFT, BUTTON_RIGHT, MomentumPhase, ScrollPhase};
+    use crate::config::{BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, MomentumPhase, ScrollPhase};
     use crate::game::SETTLE_NS;
     use crate::game::tests::Mouse;
     use crate::keys::FLAG_COMMAND;
@@ -952,9 +989,9 @@ pub(crate) mod tests {
     fn desk_work(input: &mut Guest) -> Vec<ToHost> {
         input.moved(&at((20.0, 10.0)), true);
         input.moved(&at((40.0, 20.0)), true);
-        input.button_down(BUTTON_RIGHT, None, &at((40.0, 20.0)));
+        input.button_down(BUTTON_MIDDLE, None, &at((40.0, 20.0)));
         input.moved(&at((150.0, 10.0)), true);
-        input.button_up(BUTTON_RIGHT, &at((150.0, 10.0)));
+        input.button_up(BUTTON_MIDDLE, &at((150.0, 10.0)));
         input.moved(&at((60.0, 30.0)), true);
         sent(input)
     }
@@ -1270,13 +1307,13 @@ pub(crate) mod tests {
     fn a_button_held_across_the_switch_comes_up_by_its_own_route() {
         let mouse = Arc::new(Mouse::default());
         let mut input = linked(Some(Arc::clone(&mouse)));
-        input.button_down(BUTTON_RIGHT, None, &at((20.0, 10.0)));
-        assert_eq!(sent(&mut input), vec![pointer(40, 20, BUTTON_RIGHT)]);
+        input.button_down(BUTTON_MIDDLE, None, &at((20.0, 10.0)));
+        assert_eq!(sent(&mut input), vec![pointer(40, 20, BUTTON_MIDDLE)]);
         mouse.hide_for(0);
         input.moved(&at((21.0, 10.0)), true);
         assert_eq!(
             sent(&mut input),
-            vec![pointer(42, 20, BUTTON_RIGHT)],
+            vec![pointer(42, 20, BUTTON_MIDDLE)],
             "the hide's first move, the tablet's drag"
         );
         mouse.hide_for(SETTLE_NS);
@@ -1285,7 +1322,7 @@ pub(crate) mod tests {
         input.drive((4.0, 0.0), &at((21.0, 10.0)));
         input.button_down(BUTTON_LEFT, None, &at((21.0, 10.0)));
         input.drive((1.0, 1.0), &at((21.0, 10.0)));
-        input.button_up(BUTTON_RIGHT, &at((21.0, 10.0)));
+        input.button_up(BUTTON_MIDDLE, &at((21.0, 10.0)));
         assert_eq!(
             mouse.take(),
             vec![

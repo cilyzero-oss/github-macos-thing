@@ -730,6 +730,13 @@ impl Input {
                 ..Reaction::default()
             };
         }
+        // Nor of this M.
+        if grab::lock_chord(usage, self.guest.keys.held_modifiers()) {
+            if !repeat {
+                self.guest.lock_by_hand();
+            }
+            return Reaction::default();
+        }
         if let Some(event) = self.guest.keys.key_down(usage, repeat) {
             if usage == USAGE_CAPS_LOCK {
                 CAPS_LOCK.pressed();
@@ -2379,6 +2386,42 @@ mod tests {
             "the keyboard lost leaves the hide a game's"
         );
         assert_eq!(mouse.take(), vec![]);
+    }
+
+    /// The right button goes down through the guest's mouse, whose lock begins as the pointer moves
+    /// and ends as the button comes up; Ctrl+Alt+M locks and lets go, its M not the guest's
+    #[test]
+    fn the_right_button_and_ctrl_alt_m_lock_the_pointer() {
+        let mouse = Arc::new(Mouse::default());
+        let mut input = focused_by(Some(Arc::clone(&mouse)));
+        input.moved(&at((25.0, 10.0)));
+        input.take();
+        input.button_down(BUTTON_RIGHT, &at((25.0, 10.0)));
+        input.moved(&at((35.0, 10.0)));
+        assert_eq!(input.take_hold(), Some(Hold::Raw));
+        input.moved_by((9.0, 0.0), &at((35.0, 10.0)));
+        input.button_up(BUTTON_RIGHT, &at((35.0, 10.0)));
+        assert_eq!(input.take_hold(), Some(Hold::Unlock((35.0, 10.0))));
+        let right = BUTTON_RIGHT;
+        assert_eq!(
+            mouse.take(),
+            vec![((0, 0), 0, right), ((9, 0), 0, right), ((0, 0), 0, 0)]
+        );
+        assert_eq!(input.take(), vec![], "nothing of it the tablet's");
+
+        for hold in [Hold::Raw, Hold::Unlock((35.0, 10.0))] {
+            for usage in [0xE0, 0xE2] {
+                input.key(usage, true, false);
+            }
+            input.take();
+            input.key(0x10, true, false);
+            input.key(0x10, false, false);
+            assert_eq!(input.take(), vec![], "the M is not the guest's");
+            assert_eq!(input.take_hold(), Some(hold));
+            for usage in [0xE0, 0xE2] {
+                input.key(usage, false, false);
+            }
+        }
     }
 
     /// SDL's buttons to the host's bits

@@ -2304,8 +2304,8 @@ impl PointerLink {
 
     /// Counts, from now, the time the guest answers, until it has for `ns` nanoseconds
     /// ([`Self::settled`]) or shows its cursor: a window asks at a hide's first move, as a guest
-    /// that stands still just then has yet to show the cursor that move is to show; and, in this fork,
-    /// as a cursor in sight stays where it is. Nothing where the guest takes no motion.
+    /// that stands still just then has yet to show the cursor that move is to show. Nothing where
+    /// the guest does not hide its cursor.
     pub fn settle(&self, ns: u64) {
         if let Some(shared) = self.shared.upgrade() {
             shared.settle(ns);
@@ -5128,11 +5128,9 @@ impl Shared {
             .iter()
             .all(|shown| *shown != Some(true));
         if !hidden {
-            // A cursor shown all along leaves the window's settle of one held still (this fork).
-            if pointer.hidden_since.take().is_some() {
-                pointer.settle = None;
-            }
+            pointer.hidden_since = None;
             pointer.place = HiddenPlace::default();
+            pointer.settle = None;
         } else if pointer.hidden_since.is_none() {
             pointer.hidden_since = Some(now_ns());
             pointer.place = HiddenPlace::default();
@@ -5299,13 +5297,13 @@ impl Shared {
     /// [`PointerLink::settle`]: display 0's refreshes look at the asks too, while there is one to
     /// take ([`Self::pointer_owed`]), so a pointer that stands still settles as one that moves.
     pub(crate) fn settle(&self, ns: u64) {
-        if !self.driver_took(RGFX_FEATURE_POINTER_MOTION) || !self.started() {
-            return;
-        }
         let epoch = self.epoch.load(Ordering::Acquire);
         {
             let mut pointer = self.pointer.lock();
             let pointer = pointer.at(epoch);
+            if pointer.hidden_since.is_none() {
+                return;
+            }
             pointer.settle = Some(Settle {
                 wanted: ns,
                 ..Settle::default()

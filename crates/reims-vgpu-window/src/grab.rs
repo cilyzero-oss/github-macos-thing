@@ -84,13 +84,29 @@ pub fn chord_name(host: HostOs) -> &'static str {
 pub fn full_screen_chord(usage: u16, held: Modifiers) -> bool {
     const ENTER: u16 = 0x28;
     const KEYPAD_ENTER: u16 = 0x58;
+    matches!(usage, ENTER | KEYPAD_ENTER) && ctrl_alt(held)
+}
+
+/// Whether the key `usage`, going down with `held` down, is the M of Ctrl+Alt+M, which locks the
+/// pointer by hand and lets it go (`crate::game::Game::by_hand`, added in this fork).
+#[cfg_attr(
+    target_os = "macos",
+    allow(dead_code, reason = "Linux's and Windows' alone")
+)]
+pub fn lock_chord(usage: u16, held: Modifiers) -> bool {
+    const M: u16 = 0x10;
+    usage == M && ctrl_alt(held)
+}
+
+/// Whether Ctrl and Alt alone are held, of either side.
+fn ctrl_alt(held: Modifiers) -> bool {
     let ctrl_alt = Modifiers {
         control: true,
         option: true,
         command: false,
         shift: false,
     };
-    matches!(usage, ENTER | KEYPAD_ENTER) && held == ctrl_alt
+    held == ctrl_alt
 }
 
 /// What the title says on `host` while the keyboard grab holds (`keyboard`), a game's pointer

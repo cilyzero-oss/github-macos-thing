@@ -1651,15 +1651,19 @@ runtime's own device. The switches above apply, and `resolution=` too.
   and the release chord keeps the absolute pointer until the guest next shows
   its cursor (Pointer) or, in this fork, the person comes back to the window
   from another. A hide within half a second of the game showing its cursor is
-  the game's again after 50 ms, whatever keys are held. In this fork, a game
-  that holds its cursor still in sight, as one does that turns its camera while
-  the right button is held, gets the lock too: once the guest's cursor has
-  stayed where it is under 100 ms of the pointer's moves (250 ms with no button
-  held), until the cursor goes elsewhere for 60 ms. A hide that begins with a
+  the game's again after 50 ms, whatever keys are held. In this fork, a
+  press of the right button goes down through the guest's mouse, and the
+  pointer drives that mouse from 3 points of moving on, until the button comes
+  up, or until the guest's cursor has gone along for 300 ms, as the desktop's
+  does and a game's that turns its camera does not. Ctrl+Alt+M locks the
+  pointer by hand, whatever the guest's cursor does, and lets it go again.
+  `test: game::the_right_button_s_moves_lock_where_the_cursor_stays`,
+  `test: game::a_lock_by_hand_stays_until_the_person_ends_it`,
+  `test: native::sdl_thread::input::the_right_button_and_ctrl_alt_m_lock_the_pointer`,
+  A hide that begins with a
   button held is a game's after 50 ms, whatever keys are held.
   `test: game::a_hide_under_a_held_button_is_not_typing_s`,
-  `test: game::a_cursor_held_still_in_sight_is_a_game_s`,
-  `test: game::a_held_cursor_s_lock_ends_as_the_cursor_moves`, A guest that takes nothing for 5 s has the pointer let
+ A guest that takes nothing for 5 s has the pointer let
   go too (Pointer). The title names the chord while the lock holds. Gone
   past a shared edge when the guest hides its cursor, the pointer drives the
   guest's mouse from there. Where the compositor refuses the lock, the pointer

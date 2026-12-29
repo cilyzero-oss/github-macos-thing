@@ -20,6 +20,7 @@ Apple Silicon macOS on an ordinary Linux PC
   ./mac status                list your Macs, and check the install
   ./mac update                take upstream's newest fixes and rebuild
 
+In the Mac's window, Ctrl+Alt+M locks the mouse for a game that doesn't lock it, and lets it go again.
 The Mac is called "mac". Set MAC_VM to use another name.
 One notch of the mouse wheel scrolls 40 points. Set MAC_WHEEL to another distance, or to 0 for
 upstream's own wheel handling, when you run new or start.
