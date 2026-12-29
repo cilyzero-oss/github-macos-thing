@@ -37,7 +37,8 @@ applies and its fixes merge cleanly.
 
 ## Or give it a whole PC
 
-[os/](../os) builds a USB installer. It sets a PC up to start straight into macOS, with a small Linux
+The [newest release](https://github.com/cilyzero-oss/github-macos-thing/releases/latest) has a USB installer,
+`macos-pc-installer-….iso`, built from [os/](../os). It sets a PC up to start straight into macOS, with a small Linux
 underneath: no desktop, and shutting macOS down turns the PC off. The Mac gets the memory, CPU cores
 and disk space that the PC can spare.
 
@@ -51,7 +52,7 @@ and disk space that the PC can spare.
 
 To join a Wi-Fi network later, press Ctrl+Alt+Win to leave the Mac's keyboard, then Win+W.
 
-To build the image, as root on Arch Linux (or in its `base-devel` container, run with `--privileged`):
+To build the image yourself, as root on Arch Linux (or in its `base-devel` container, run with `--privileged`):
 
 ```sh
 os/build-pkgs.sh --out /tmp/usb/repo

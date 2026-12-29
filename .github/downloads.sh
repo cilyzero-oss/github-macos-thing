@@ -79,9 +79,13 @@ EOF
 ## Or give macOS a whole PC
 
 \`$iso\` starts a PC from a USB stick of 2 GB or more and sets it up to start
-straight into macOS. Write it to the stick with balenaEtcher; that erases the stick. In the installer,
-**"Erase disk" deletes everything on the disk you choose.** The [README]($2#readme) has the steps
-and what has been tested.
+straight into macOS. Write it to the stick with balenaEtcher; that erases the stick.
+
+- **The installer erases the disk you choose.** Pick the wrong one and its files are gone.
+- Turn Secure Boot off and virtualization (SVM or VT-x) on in the PC's firmware settings first.
+- It has been installed in a virtual machine, not on a real PC yet, and macOS has not been run from it.
+
+The [README]($2#or-give-it-a-whole-pc) has the steps.
 
 EOF
   cat <<EOF

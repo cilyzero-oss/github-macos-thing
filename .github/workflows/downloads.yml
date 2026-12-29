@@ -208,6 +208,11 @@ jobs:
         run: |
           pacman -U --noconfirm out/repo/reims-vgpu-[0-9]*-x86_64.pkg.tar.zst
           pacman -S --noconfirm --needed python
+          for f in $(find /opt/reims-vgpu/bin /opt/reims-vgpu/qemu/bin -type f); do
+            ! ldd "$f" 2>&1 | grep 'not found' || { echo "::error::$f does not load on Arch Linux"; exit 1; }
+          done
+          /opt/reims-vgpu/bin/reims-ctl --version
+          /opt/reims-vgpu/qemu/bin/qemu-system-aarch64 -version
           QEMU=/opt/reims-vgpu/qemu/bin/qemu-system-x86_64 os/check-boot.sh "$PWD/out/iso" "$PWD/out/check-boot"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.start.outcome != 'skipped' }}
