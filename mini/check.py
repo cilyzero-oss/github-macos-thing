@@ -3,7 +3,7 @@
 
     mini/check.py IMAGES OUT [STEP...]
 
-IMAGES is Buildroot's (build/mini/output/images). OUT gets screenshots, the consoles' logs and
+IMAGES is Buildroot's (mini-build/output/images). OUT gets screenshots, the consoles' logs and
 summary.txt. It answers the installer's questions with keys, and looks inside through a command line
 on the serial console, which systemd.debug_shell opens: the check adds that to its copies of the boot
 entries. The virtual machine has no graphics card that macOS could use, so it stops where macOS

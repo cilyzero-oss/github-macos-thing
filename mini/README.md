@@ -16,11 +16,11 @@ each build. It has not run on a real PC, and macOS has not run on it. AMD graphi
 
     mini/build.sh
 
-It needs 25 GB of disk and an hour or two the first time, and can't run as root. The results are in
-`build/mini/output/images`: `macos-pc-mini-VERSION.img` for a USB stick, and `macos-pc-mini-VERSION.tar`,
+It needs 25 GB of disk and two hours or more the first time, and can't run as root. The results are in
+`../mini-build/output/images`: `macos-pc-mini-VERSION.img` for a USB stick, and `macos-pc-mini-VERSION.tar`,
 the update. GitHub builds the same in the [Mini Linux](../.github/workflows/mini.yml) workflow.
 
-    mini/check.py build/mini/output/images /tmp/check     # installs and starts it in QEMU
+    mini/check.py ../mini-build/output/images /tmp/check     # installs and starts it in QEMU
 
 ## Use it
 

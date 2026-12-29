@@ -5,15 +5,17 @@
 #
 # FILE is the ready-made programs, reims-vgpu-VERSION-linux-x86_64.tar.gz; without it, the newest
 # release's is downloaded. TARGETs go to Buildroot (menuconfig, linux-rebuild all, source).
-# It builds in build/mini, takes 25 GB there and an hour or two the first time, and must not run as
-# root. Needs what Buildroot needs: a C and C++ compiler, make, perl, python3, rsync, cpio, unzip,
+# It builds in MINI_BUILD, by default the folder mini-build beside this repository, which can't be in it,
+# as cargo would take this repository's settings for the programs it builds. That takes 25 GB and two
+# hours or more the first time. It must not run as root. Needs what Buildroot needs: a C and C++ compiler, make, perl, python3, rsync, cpio, unzip,
 # bc, file, wget, zstd.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/.." && pwd); out=$repo/build/mini
+here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/.." && pwd); out=${MINI_BUILD:-$(dirname "$repo")/mini-build}
 BUILDROOT=2026.11 COMMIT=fdd5941e9753447802dc5fdcd67da3fc31f86659
 RELEASES=https://github.com/cilyzero-oss/github-macos-thing/releases
 archive=
 if [[ ${1:-} == --archive ]]; then archive=$(realpath "$2"); shift 2; fi
+[[ $(realpath -m "$out") != "$repo"/* ]] || { echo "build.sh: MINI_BUILD can't be inside the repository" >&2; exit 1; }
 mkdir -p "$out/dl"
 if [[ ! -d $out/buildroot ]]; then
   rm -rf "$out/buildroot.new"
@@ -30,6 +32,7 @@ fi
 export REIMS_ARCHIVE=$archive
 # The commit's own time, so that a newer commit is a newer version.
 export MINI_VERSION=${MINI_VERSION:-$(TZ=UTC git -C "$repo" log -1 --date=format-local:%Y%m%d.%H%M --format=%cd)}
+export BR2_CCACHE_DIR=${BR2_CCACHE_DIR:-$out/ccache}
 export BR2_DL_DIR=${BR2_DL_DIR:-$out/dl}
 make=(make -C "$out/buildroot" O="$out/output" BR2_EXTERNAL="$here")
 "${make[@]}" macos_pc_defconfig
