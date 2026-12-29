@@ -15,22 +15,9 @@
 
 name: Release
 
+# In this fork it starts by hand alone: upstream's runs each day and on a push, and publishes releases.
 on:
-  schedule:
-    - cron: '0 8 * * *'
-    # The day's second run (the version job's SECOND names this line).
-    - cron: '0 12 * * *'
-  push:
-    branches-ignore: [master]
-    paths:
-      - .github/workflows/release.yml
-      - .github/release.sh
-      - os/**
-      - scripts/install-ctl.sh
-      - scripts/install.ps1
-      - scripts/rootstock.sh
-      - crates/reims-ctl/src/rootstock.rs
-      - vendor/qemu
+  workflow_dispatch:
 
 permissions:
   contents: read
