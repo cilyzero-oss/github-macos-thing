@@ -386,6 +386,10 @@ impl Guest {
             self.hold = Some(hold);
             return;
         }
+        if keyboard && over {
+            let cursor = at.cursor_point();
+            self.game.watch(point, cursor, self.buttons != 0, now);
+        }
         if self.buttons != 0
             && !self.stands
             && let Some(beyond) = self.beyond.clone()

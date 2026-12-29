@@ -295,6 +295,58 @@ struct Still {
     left: bool,
 }
 
+/// What the guest's cursor did under a stretch of the pointer's moves that locked nothing, for the
+/// log ([`Game::watch`], added in this fork): distances alone, in the window's points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Watch {
+    /// When the stretch began, and whether a button was held in it.
+    began: MonoTime,
+    pressed: bool,
+    /// The pointer and the cursor at the first move.
+    first: ((f64, f64), Option<(f64, f64)>),
+    /// The moves, those that found the cursor hidden, those that found it far from the pointer,
+    /// and those that found it where it was first.
+    moves: u32,
+    hidden: u32,
+    behind: u32,
+    still: u32,
+    /// The furthest the pointer and the cursor went from their first places.
+    pointer: f64,
+    cursor: f64,
+}
+
+impl Watch {
+    /// How long a stretch is at most, in nanoseconds.
+    const LASTS_NS: u64 = 2_000_000_000;
+
+    /// The line of the stretch, where it is one to tell: the pointer went somewhere, and a button
+    /// was held, or the cursor was hidden or far from the pointer half of the time.
+    fn line(&self, now: MonoTime) -> Option<String> {
+        let odd = 2 * (self.hidden + self.behind) >= self.moves;
+        (self.pointer >= PINNED_FAR && (self.pressed || odd)).then(|| {
+            format!(
+                "no lock in {:.0} ms of moves, {}: the pointer went {:.0} points, the guest's cursor \
+                 {:.0}; of {} moves it was hidden at {}, far from the pointer at {}, where it began \
+                 at {}",
+                (now.saturating_duration_since(self.began)).as_secs_f64() * 1e3,
+                if self.pressed { "a button held" } else { "no button held" },
+                self.pointer,
+                self.cursor,
+                self.moves,
+                self.hidden,
+                self.behind,
+                self.still,
+            )
+        })
+    }
+}
+
+/// The lines of [`Watch`] a process logs at most.
+const WATCHED_LOGGED: u64 = 300;
+
+/// The lines of [`Watch`] logged so far.
+static WATCHED: AtomicU64 = AtomicU64::new(0);
+
 /// The guest's cursor held in place while the pointer drives the guest's mouse.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pin {
@@ -358,6 +410,8 @@ pub struct Game {
     released_pin: Option<(f64, f64)>,
     /// Since when the person holds a button the tablet has, while they do ([`Self::pressed`]).
     pressed: Option<MonoTime>,
+    /// The stretch of moves under way that has locked nothing ([`Self::watch`]).
+    watch: Option<Watch>,
 }
 
 impl Game {
@@ -458,6 +512,7 @@ impl Game {
         }
         self.held = Some(Lock::begin(point, "hidden", hidden));
         self.rest = (0.0, 0.0);
+        self.watch = None;
         self.moves = None;
         Some(Hold::Raw)
     }
@@ -531,9 +586,54 @@ impl Game {
             away: None,
         });
         self.rest = (0.0, 0.0);
+        self.watch = None;
         self.still = None;
         self.moves = None;
         Some(Hold::Raw)
+    }
+
+    /// The pointer moved to `point` and locked nothing, the guest's cursor at `cursor`, `None`
+    /// where it is hidden: a stretch of such moves is told in the log once it is over, so a game
+    /// that should have had a lock says what its cursor did. The line of one that is over.
+    pub(crate) fn watch(
+        &mut self,
+        point: (f64, f64),
+        cursor: Option<(f64, f64)>,
+        pressed: bool,
+        now: MonoTime,
+    ) -> Option<String> {
+        let lasts = Duration::from_nanos(Watch::LASTS_NS);
+        let over = self.watch.take_if(|watch| {
+            watch.pressed != pressed || now.saturating_duration_since(watch.began) >= lasts
+        });
+        let line = over.and_then(|watch| watch.line(now));
+        if let Some(line) = &line
+            && WATCHED.fetch_add(1, Ordering::Relaxed) < WATCHED_LOGGED
+        {
+            log::info!("{line}");
+        }
+        let watch = self.watch.get_or_insert(Watch {
+            began: now,
+            pressed,
+            first: (point, cursor),
+            moves: 0,
+            hidden: 0,
+            behind: 0,
+            still: 0,
+            pointer: 0.0,
+            cursor: 0.0,
+        });
+        watch.moves += 1;
+        watch.pointer = watch.pointer.max(apart(point, watch.first.0));
+        let Some(cursor) = cursor else {
+            watch.hidden += 1;
+            return line;
+        };
+        let went = apart(cursor, *watch.first.1.get_or_insert(cursor));
+        watch.cursor = watch.cursor.max(went);
+        watch.still += u32::from(went <= PINNED_NEAR);
+        watch.behind += u32::from(apart(cursor, point) >= PINNED_FAR);
+        line
     }
 
     /// How long the guest has hidden its cursor on every display, `None` while it shows it on
@@ -1497,5 +1597,35 @@ pub(crate) mod tests {
             let moves = moves_of_a_hide(&mut game, &mouse, KEY + 200 * MS, 110, 300);
             assert_eq!(moves.is_some(), driven, "pressed at {pressed:?}");
         }
+    }
+
+    /// Moves that lock nothing are told once over: with a button held always, else where the
+    /// cursor did not follow
+    #[test]
+    fn moves_that_lock_nothing_say_what_the_cursor_did() {
+        let told = |pressed: bool, cursor: &dyn Fn((f64, f64)) -> Option<(f64, f64)>| {
+            let mut game = Game::new();
+            for n in 0..20u32 {
+                let point = (f64::from(n) * 10.0, 0.0);
+                let now = MonoTime::from_nanos(KEY + u64::from(n) * 8_000_000);
+                assert_eq!(game.watch(point, cursor(point), pressed, now), None);
+            }
+            let now = MonoTime::from_nanos(KEY + 160_000_000);
+            game.watch((0.0, 0.0), None, !pressed, now)
+        };
+        assert_eq!(told(false, &Some), None, "it follows");
+        assert_eq!(
+            told(true, &Some).unwrap(),
+            "no lock in 160 ms of moves, a button held: the pointer went 190 points, the guest's \
+             cursor 190; of 20 moves it was hidden at 0, far from the pointer at 0, where it began \
+             at 1"
+        );
+        let hidden = told(false, &|_| None).unwrap();
+        assert!(hidden.contains("hidden at 20"), "{hidden}");
+        let still = told(false, &|_| Some((0.0, 0.0))).unwrap();
+        assert!(
+            still.contains("far from the pointer at 17, where it began at 20"),
+            "{still}"
+        );
     }
 }
