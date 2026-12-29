@@ -7,8 +7,8 @@
 #   .github/downloads.sh files VERSION RELEASES DIR
 #       Adds to DIR, which holds the archive: get.sh, upstream's installer made to download from
 #       RELEASES; the source of this commit with vendor/qemu's; and SHA256SUMS over all of them.
-#   .github/downloads.sh notes VERSION REPOSITORY
-#       The release's notes.
+#   .github/downloads.sh notes VERSION REPOSITORY [ISO]
+#       The release's notes, with the USB installer's where the release has it, as the file ISO.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 die() { echo "downloads.sh: $*" >&2; exit 1; }
@@ -47,8 +47,8 @@ files() { # VERSION RELEASES DIR
   (cd "$dir" && sha256sum -- * >/tmp/sums && mv /tmp/sums SHA256SUMS && cat SHA256SUMS && ls -l)
 }
 
-notes() { # VERSION REPOSITORY
-  local qemu
+notes() { # VERSION REPOSITORY [ISO]
+  local qemu iso=${3:-}
   qemu=$(git -C "$ROOT" rev-parse HEAD:vendor/qemu)
   cat <<EOF
 Apple Silicon macOS on an ordinary Linux PC, already compiled.
@@ -74,6 +74,17 @@ virtualization turned on, a graphics card with a Vulkan driver, 16 GB of memory 
 free disk. Later, \`./mac update\` gets the newest release. These files were built on GitHub's
 machines, which have no graphics card to start macOS on.
 
+EOF
+  [[ -z $iso ]] || cat <<EOF
+## Or give macOS a whole PC
+
+\`$iso\` starts a PC from a USB stick of 2 GB or more and sets it up to start
+straight into macOS. Write it to the stick with balenaEtcher; that erases the stick. In the installer,
+**"Erase disk" deletes everything on the disk you choose.** The [README]($2#readme) has the steps
+and what has been tested.
+
+EOF
+  cat <<EOF
 No Apple software is in these files. Apple's license allows macOS only on Apple computers, and what
 you install is your decision.
 
@@ -82,6 +93,15 @@ you install is your decision.
 - \`reims-vgpu-$1-linux-x86_64.tar.gz\`: the programs. \`get.sh\` downloads it for you.
 - \`macos-on-pc-$1-source.tar.gz\`: the source they were built from, QEMU's included.
 - \`SHA256SUMS\`: the checksums.
+EOF
+  [[ -z $iso ]] || cat <<EOF
+- \`$iso\`: the USB installer. The \`.pkg.tar.zst\` files, \`reimsos.db\` and
+  \`reimsos.files\` are for PCs set up with it, which update from them by themselves.
+- \`${iso%.iso}.pkgs.txt\`: every package in the USB installer. Those that aren't this
+  repository's are Arch Linux's and CachyOS's, at the versions listed there, and the source of each is
+  that distribution's source package of that version.
+EOF
+  cat <<EOF
 
 ## Credits and source
 

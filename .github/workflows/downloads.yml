@@ -1,4 +1,5 @@
-# This fork's ready-made downloads: the Linux programs that `./mac setup` would compile, as a GitHub
+# This fork's ready-made downloads: the Linux programs that `./mac setup` would compile and, with
+# "usb", the USB installer (os/) with the packages its installed systems update from, as a GitHub
 # release. It runs only when someone starts it (Actions, Ready-made downloads, Run workflow), and
 # without "publish" it leaves the files on the run's page for a week and publishes nothing.
 #
@@ -16,6 +17,10 @@ on:
         description: Publish the files as a release
         type: boolean
         default: true
+      usb:
+        description: Build the USB installer too
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -95,10 +100,75 @@ jobs:
           retention-days: 7
           compression-level: 0
 
+  # As release.yml's "os" job: privileged, as mkarchiso mounts proc, sysfs and devtmpfs.
+  usb:
+    name: USB installer
+    if: inputs.usb
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    container:
+      image: archlinux:base-devel
+      options: --privileged
+    defaults:
+      run:
+        shell: bash
+    env:
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: url.https://github.com/qemu/.insteadOf
+      GIT_CONFIG_VALUE_0: https://gitlab.com/qemu-project/
+    steps:
+      - name: Install git
+        timeout-minutes: 10
+        run: |
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman -Syu --noconfirm --needed git || pacman -Syu --noconfirm --needed git
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile the packages
+        run: os/build-pkgs.sh --out "$GITHUB_WORKSPACE/out/repo"
+      - name: Build the image
+        run: |
+          os/build-iso.sh --out "$GITHUB_WORKSPACE/out/iso" --work /tmp/iso-work \
+            --repo "$GITHUB_WORKSPACE/out/repo" --version "$(cat out/repo/version.txt)"
+      - name: The files of a release
+        run: |
+          mkdir out/dist
+          (cd out/iso && sha256sum -c SHA256SUMS)
+          cp out/iso/macos-pc-installer-*.iso out/iso/macos-pc-installer-*.pkgs.txt out/dist/
+          git config --global --add safe.directory '*'
+          .github/release.sh repository out/repo out/dist
+          ls -l out/dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: usb
+          path: out/dist/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      # Each entry of its boot menu, started in a VM with KVM on the QEMU just built.
+      - name: Start the image
+        id: start
+        timeout-minutes: 15
+        run: |
+          pacman -U --noconfirm out/repo/reims-vgpu-[0-9]*-x86_64.pkg.tar.zst
+          pacman -S --noconfirm --needed python
+          QEMU=/opt/reims-vgpu/qemu/bin/qemu-system-x86_64 os/check-boot.sh "$PWD/out/iso" "$PWD/out/check-boot"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.start.outcome != 'skipped' }}
+        with:
+          name: usb-start
+          path: out/check-boot/
+          if-no-files-found: ignore
+          retention-days: 7
+
   publish:
     name: Publish
-    needs: linux
-    if: inputs.publish
+    needs: [linux, usb]
+    if: >-
+      ${{ !cancelled() && inputs.publish && needs.linux.result == 'success'
+      && (needs.usb.result == 'success' || needs.usb.result == 'skipped') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -115,9 +185,21 @@ jobs:
         with:
           name: downloads
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.usb.result == 'success'
+        with:
+          name: usb
+          path: usb
       - name: Publish the release
         run: |
           (cd dist && sha256sum -c SHA256SUMS)
-          .github/downloads.sh notes "$VERSION" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" > notes.md
+          iso=''
+          if [ -d usb ]; then
+            iso=macos-pc-installer-$VERSION-x86_64.iso
+            [ -f "usb/$iso" ] || { ls usb; echo "::error::the image is not of version $VERSION"; exit 1; }
+            (cd usb && sha256sum -- *) >> dist/SHA256SUMS
+            mv usb/* dist/
+          fi
+          .github/downloads.sh notes "$VERSION" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" $iso > notes.md
           gh release create "$VERSION" dist/* --target "$GITHUB_SHA" --latest \
             --title "macOS on a PC $VERSION" --notes-file notes.md

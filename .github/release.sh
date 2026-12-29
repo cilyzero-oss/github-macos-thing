@@ -39,7 +39,7 @@
 #       version line, VERSION's, and neither may run sudo.
 #   .github/release.sh repository REPO DIR
 #       Copies into DIR what a release carries of Reims OS's packages, from REPO,
-#       os/build-pkgs.sh's repository, checked against its SHA256SUMS: the three packages, and the
+#       os/build-pkgs.sh's repository, checked against its SHA256SUMS: the four packages, and the
 #       database that names them, reimsos.db with reimsos.files, by which installed systems update
 #       (os/pkg/reimsos-settings/reimsos-channel). Stops where one has a name GitHub would change:
 #       pacman asks for the name the database gives.
@@ -1044,8 +1044,8 @@ repository() { # REPO DIR
   local repo=$1 dir=$2 f files=()
   (cd "$repo" && sha256sum --quiet -c SHA256SUMS) || die "$repo is not what its SHA256SUMS says"
   while read -r _ f; do files+=("${f#\*}"); done <"$repo/SHA256SUMS"
-  [[ ${#files[@]} == 5 && -f $repo/reimsos.db && -f $repo/reimsos.files ]] ||
-    die "$repo holds ${files[*]}, not three packages, reimsos.db and reimsos.files"
+  [[ ${#files[@]} == 6 && -f $repo/reimsos.db && -f $repo/reimsos.files ]] ||
+    die "$repo holds ${files[*]}, not four packages, reimsos.db and reimsos.files"
   for f in "${files[@]}"; do
     # GitHub puts a dot for any other character in a file's name.
     [[ $f =~ ^[A-Za-z0-9._-]+$ ]] || die "GitHub would rename $f"
