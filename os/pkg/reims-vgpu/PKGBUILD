@@ -67,6 +67,14 @@ build() {
     local src=${REIMS_SRC:?os/build-pkgs.sh sets REIMS_SRC to the checkout}
     [[ ${REIMSOS_VERSION:-} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9a-f]{7}$ ]] ||
         { echo "REIMSOS_VERSION is '${REIMSOS_VERSION:-}', not yyyy-mm-dd.sha7" >&2; return 1; }
+    # With REIMS_ARCHIVE, a release's Linux archive of this commit, its programs, compiled already.
+    if [[ -n ${REIMS_ARCHIVE:-} ]]; then
+        mkdir -p "$srcdir/out"
+        tar -C "$srcdir/out" -xzf "$REIMS_ARCHIVE"
+        [[ $(head -n 1 "$srcdir/out/reims-vgpu-$REIMSOS_VERSION-linux-x86_64/VERSION") == "reims-vgpu $REIMSOS_VERSION" ]] ||
+            { echo "$REIMS_ARCHIVE is not of version $REIMSOS_VERSION" >&2; return 1; }
+        return 0
+    fi
     # Built as a user's install builds it, with the compilers' own flags, not makepkg's.
     unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS LTOFLAGS RUSTFLAGS DEBUG_CFLAGS DEBUG_CXXFLAGS DEBUG_RUSTFLAGS
     # The toolchain rust-toolchain.toml pins, through Arch Linux's rustup.

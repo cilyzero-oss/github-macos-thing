@@ -22,6 +22,9 @@
 # commit (REIMS_SRC), whose vendor/qemu scripts/install-ctl.sh fetches, so the checkout must be
 # a git repository the container can read; the other two take only os/pkg's files.
 #
+# With REIMS_ARCHIVE in the environment, the Linux archive .github/release.sh `package` made of the
+# same commit, reims-vgpu's package takes its programs from there and compiles nothing.
+#
 # What it reaches: Arch Linux's mirrors (the container's mirrorlist), for makepkg's tools and
 # reims-vgpu's dependencies, and what scripts/install-ctl.sh fetches for reims-vgpu's build.
 set -euo pipefail
@@ -80,12 +83,17 @@ for n in "${names[@]}"; do
         # Its build's tools and the libraries it links, which makepkg as a user can't install.
         # shellcheck disable=SC1091,SC2154 # the PKGBUILD, read for its arrays
         mapfile -t deps < <(cd "$work/$n" && source ./PKGBUILD &&
-            printf '%s\n' "${makedepends[@]}" "${depends[@]}")
+            { [[ -n ${REIMS_ARCHIVE:-} ]] || printf '%s\n' "${makedepends[@]}"; } && printf '%s\n' "${depends[@]}")
         pacman -S --noconfirm --needed "${deps[@]}"
         # The commit, cloned where the build's user may write: the build fetches vendor/qemu
         # into it and cargo may rewrite its Cargo.lock.
         git clone -q --depth 1 "file://$src" "$work/src"
         export REIMS_SRC=$work/src
+        if [[ -n ${REIMS_ARCHIVE:-} ]]; then
+            # Where the build's user may read it.
+            cp "$REIMS_ARCHIVE" "$work/archive.tar.gz"
+            export REIMS_ARCHIVE=$work/archive.tar.gz
+        fi
     fi
 done
 chown -R reimsos-build: "$work"
