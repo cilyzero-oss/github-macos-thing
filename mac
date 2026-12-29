@@ -65,7 +65,7 @@ check() {
   if [[ -r /dev/kvm && -w /dev/kvm ]]; then ok "virtualization (/dev/kvm)"
   elif [[ -e /dev/kvm ]]; then fail "you may not use /dev/kvm: run  sudo usermod -aG kvm $USER  then log out and in"
   else fail "/dev/kvm is missing: turn on virtualization (VT-x or SVM) in the BIOS"; fi
-  if [[ -r /dev/udmabuf && -w /dev/udmabuf ]]; then ok "GPU memory sharing (/dev/udmabuf)"; else warn "/dev/udmabuf cannot be opened yet: setup offers to fix this"; fi
+  if [[ -r /dev/udmabuf && -w /dev/udmabuf ]]; then ok "GPU memory sharing (/dev/udmabuf)"; else warn "/dev/udmabuf cannot be opened yet: ./mac setup says how to fix this"; fi
   local clock; clock=$(cat /sys/devices/system/clocksource/clocksource0/current_clocksource 2>/dev/null || true)
   if [[ $clock == tsc ]]; then ok "steady CPU clock"; else warn "Linux keeps time with '${clock:-unknown}' instead of the CPU clock, so the fast translator may refuse to run"; fi
   if compgen -G '/dev/dri/renderD*' >/dev/null; then ok "graphics card"; vulkan; else fail "no graphics card that Linux can render on"; fi
