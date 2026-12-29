@@ -260,8 +260,8 @@ impl App {
     }
 
     pub fn title(&self) -> String {
-        // Changed for Windfall on 2026-12-29: the app's name.
-        "Windfall".into()
+        // Changed in this fork on 2026-12-29: the app's name.
+        "macOS on a PC".into()
     }
 
     pub fn view(&self) -> Element<'_, Message> {

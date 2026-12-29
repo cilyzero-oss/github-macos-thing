@@ -1,22 +1,22 @@
-# Windfall
+# macOS on a PC
 
 Apple Silicon macOS 26 and 27 on an ordinary Linux PC: the whole system, installed from Apple's own
 download, in a window on your desktop.
 
-Windfall is a fork of [reims-vgpu](https://github.com/steelbrain/reims-vgpu) by steelbrain (Anees
-Iqbal) and contributors. Nearly all of the work here is theirs. Windfall narrows it to one job and
+This is a fork of [reims-vgpu](https://github.com/steelbrain/reims-vgpu) by steelbrain (Anees
+Iqbal) and contributors. Nearly all of the work here is theirs. This fork narrows it to one job and
 puts one command in front of it.
 
 ## Use it
 
 ```sh
-./windfall check     # can this PC run it? changes nothing
-./windfall setup     # builds and installs everything
-./windfall new       # downloads the newest macOS from Apple and installs it
-./windfall start     # from then on
+./mac check     # can this PC run it? changes nothing
+./mac setup     # builds and installs everything
+./mac new       # downloads the newest macOS from Apple and installs it
+./mac start     # from then on
 ```
 
-`./windfall help` lists the rest. The app in your menu is called Windfall too. Underneath, the
+`./mac help` lists the rest. The app in your menu is called "macOS on a PC". Underneath, the
 programs keep their upstream names (`reims-ctl`), so upstream's [documentation](../docs/using-reims-ctl.md)
 applies and its fixes merge cleanly.
 
@@ -43,14 +43,15 @@ It is beta software. Apps made only for Intel Macs do not run. Apple's license a
 Apple computers; no Apple software is included here, and what you install is your decision.
 [Known issues](../docs/known-issues.md) lists the rest.
 
-## What Windfall changes
+## What this fork changes
 
 Every change is in this repository's git history, after upstream commit `316a703` (29 December 2026):
-the `windfall` command, the app's name and icon, and this page. Upstream's own page is
-[README.md](../README.md). `./windfall update`
+the `mac` command, the app's name and icon, how the mouse wheel reaches macOS, and this page. (`windfall` is the
+command's old name, and still works.) Upstream's own page is
+[README.md](../README.md). `./mac update`
 merges upstream's newer work and rebuilds; use it instead of `reims-ctl update`.
 
 ## License
 
 `GPL-2.0-or-later OR LGPL-3.0-or-later`, as upstream: see [LICENSE](../LICENSE). QEMU and other parts
-keep their own licenses. Windfall is not connected with Apple or with steelbrain.
+keep their own licenses. This project is not connected with Apple or with steelbrain.

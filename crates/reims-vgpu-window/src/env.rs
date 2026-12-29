@@ -10,7 +10,7 @@
 //!   as `60` or `59.94`: each window's display offers every size at that one rate alone, at most
 //!   its screen's (reims-vgpu-graphics' `Screen::fixed_rate`), titled or borderless. Default: the
 //!   screen's rates.
-//! - `REIMS_VGPU_WINDOW_WHEEL_POINTS` (Windfall's): the points a line of a mouse wheel scrolls,
+//! - `REIMS_VGPU_WINDOW_WHEEL_POINTS` (this fork's): the points a line of a mouse wheel scrolls,
 //!   above 0 and at most 1000. The wheel then always goes to the guest's tablet, by distance, and
 //!   never to the mouse of the guest's own driver. Linux and Windows hosts. Default: off.
 //! - `REIMS_VGPU_WINDOW_HOST_DRAG_URL`: `http://127.0.0.1:<port>/<path>` and nothing else (the
