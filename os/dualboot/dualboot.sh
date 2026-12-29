@@ -176,6 +176,8 @@ if [[ -z $layout || $layout == '(unset)' ]]; then layout=$(sed -n 's/^LayoutList
 
 echo "This adds \"macOS\" to the menu this PC starts with. It starts your Linux straight into the Mac,"
 echo "full screen, and shutting macOS down turns the PC off. Your usual entry stays, and stays first."
+echo "The macOS entry asks for no Linux password: anyone who can start this PC can choose it, and open"
+echo "a terminal with your files from there."
 echo "It installs sway and foot if they are missing. Undo it with:  mac dualboot --remove"
 if ((!yes)); then read -rp "Continue? [y/N] " a; [[ $a == [yY]* ]] || exit 1; fi
 sudo bash "$HERE/dualboot.sh" --root-install "$USER" "$HOME" "$REPO" "$extras" "$layout"

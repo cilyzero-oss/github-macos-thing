@@ -60,11 +60,19 @@ os/build-iso.sh --out /tmp/usb/iso --repo /tmp/usb/repo
 
 The installer is upstream's Reims OS with this start-up in place of its desktop.
 
+This is new. The installer has been tried in a virtual machine, not on a real PC, and macOS has not been
+run from it yet.
+
 ## Or choose at start-up
 
 On a PC that has the Mac in a window already, `./mac dualboot` adds "macOS" to its boot menu, beside your
 Linux: that entry starts straight into the Mac, full screen, with no desktop. It uses the same Mac, needs
-no partition, and `./mac dualboot --remove` takes it away. It works with systemd-boot and GRUB.
+no partition, and `./mac dualboot --remove` takes it away. It is for systemd-boot and GRUB.
+
+- **That entry asks for no Linux password.** Anyone who can start the PC can choose it, and can open a
+  terminal with your files from there.
+- This is new. It has been tried in a virtual machine with systemd-boot and a stand-in for macOS. With
+  GRUB, only the menu it writes was checked.
 
 ## What it needs
 
