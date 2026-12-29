@@ -57,6 +57,9 @@ jobs:
       XDG_CACHE_HOME: /build/stage/cache
       CARGO_INSTALL_ROOT: /build/stage/cargo
       CARGO_TARGET_DIR: /build/target
+      # The repository's own build tool, xtask, reads the whole library: unoptimized, for two minutes.
+      # What is shipped is built with the release profile, which this leaves alone.
+      CARGO_PROFILE_DEV_OPT_LEVEL: 2
     steps:
       - name: The container's git, sudo and libseccomp
         timeout-minutes: 10
