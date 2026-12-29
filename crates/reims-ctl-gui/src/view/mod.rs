@@ -175,7 +175,7 @@ fn sidebar<'a>(app: &'a App, board: &'a Board) -> E<'a> {
         board.kinds.first().and_then(|k| k.why_not.as_deref()),
     );
     let side = column![
-        row![icon::project(30.0), text("reims-ctl").font(STRONG).size(17)]
+        row![icon::project(30.0), text("Windfall").font(STRONG).size(17)]
             .spacing(11)
             .align_y(Center)
             .padding([4, 4]),

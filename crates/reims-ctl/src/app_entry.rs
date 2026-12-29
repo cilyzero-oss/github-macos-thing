@@ -19,6 +19,7 @@
 //! [`shortcut`] puts one on the person's desktop that starts a VM: the same kind of file on each
 //! system, which runs `reims-ctl-gui --start NAME`.
 
+// Changed for Windfall on 2026-12-29: the app's name.
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
@@ -83,7 +84,7 @@ fn text(bin: &Path, opens: Opens, icon: &str) -> Option<String> {
          delete this line.\n\
          [Desktop Entry]\n\
          Type=Application\n\
-         Name=reims-ctl\n\
+         Name=Windfall\n\
          Comment=Create and start macOS VMs\n\
          Exec={}\n\
          TryExec={}\n\
@@ -604,7 +605,7 @@ mod tests {
         assert!(first.starts_with(OURS), "{first}");
         assert_eq!(
             entry,
-            "[Desktop Entry]\nType=Application\nName=reims-ctl\n\
+            "[Desktop Entry]\nType=Application\nName=Windfall\n\
              Comment=Create and start macOS VMs\nExec=/home/me/reims-vgpu/bin/reims-ctl\n\
              TryExec=/home/me/reims-vgpu/bin/reims-ctl\nIcon=computer\nTerminal=true\n\
              Categories=System;\nStartupWMClass=reims-vgpu\n"

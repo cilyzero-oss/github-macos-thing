@@ -260,7 +260,8 @@ impl App {
     }
 
     pub fn title(&self) -> String {
-        "reims-ctl".into()
+        // Changed for Windfall on 2026-12-29: the app's name.
+        "Windfall".into()
     }
 
     pub fn view(&self) -> Element<'_, Message> {

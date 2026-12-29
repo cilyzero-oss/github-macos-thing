@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Windfall: Apple Silicon macOS on an ordinary Linux PC.
+# Part of Windfall, a fork of steelbrain's reims-vgpu. GPL-2.0-or-later OR LGPL-3.0-or-later.
+set -euo pipefail
+HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+export PATH="${CARGO_INSTALL_ROOT:-$HOME/.cargo}/bin:$PATH"
+NAME=${WINDFALL_VM:-mac}
+
+usage() {
+  cat <<'H'
+Windfall: Apple Silicon macOS on an ordinary Linux PC
+
+  ./windfall check            see whether this PC can run it (changes nothing)
+  ./windfall setup            build and install everything (asks before installing packages;
+                              --yes answers for you, --force ignores a failed check)
+  ./windfall new [VERSION]    download macOS from Apple and install it (default: the newest)
+  ./windfall start | stop     start or shut down the Mac
+  ./windfall open             open the window that manages your Macs
+  ./windfall status           list your Macs, and check the install
+  ./windfall update           take upstream's newest fixes and rebuild
+
+The Mac is called "mac". Set WINDFALL_VM to use another name.
+H
+}
+
+bad=0
+ok()   { printf '  \033[32mok\033[0m    %s\n' "$*"; }
+warn() { printf '  \033[33mnote\033[0m  %s\n' "$*"; }
+fail() { printf '  \033[31mno\033[0m    %s\n' "$*"; bad=1; }
+
+check() {
+  echo "Checking this PC:"
+  [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] && ok "64-bit Linux PC" || fail "Windfall needs Linux on a 64-bit Intel or AMD PC"
+  local k major minor; k=$(uname -r); major=${k%%.*}; minor=${k#*.}; minor=${minor%%[!0-9]*}
+  if ((major > 7 || (major == 7 && minor >= 2))); then ok "Linux $k"; else fail "Linux $k is too old: 7.2 or newer is needed (update your system and restart)"; fi
+  if grep -qw avx2 /proc/cpuinfo && grep -qw bmi2 /proc/cpuinfo; then ok "$(sed -n 's/^model name[^:]*: //p' /proc/cpuinfo | head -1)"; else warn "this CPU lacks AVX2, so macOS would run several times slower"; fi
+  if [[ -r /dev/kvm && -w /dev/kvm ]]; then ok "virtualization (/dev/kvm)"
+  elif [[ -e /dev/kvm ]]; then fail "you may not use /dev/kvm: run  sudo usermod -aG kvm $USER  then log out and in"
+  else fail "/dev/kvm is missing: turn on virtualization (VT-x or SVM) in the BIOS"; fi
+  if [[ -r /dev/udmabuf && -w /dev/udmabuf ]]; then ok "GPU memory sharing (/dev/udmabuf)"; else warn "/dev/udmabuf cannot be opened yet: setup offers to fix this"; fi
+  local clock; clock=$(cat /sys/devices/system/clocksource/clocksource0/current_clocksource 2>/dev/null || true)
+  if [[ $clock == tsc ]]; then ok "steady CPU clock"; else warn "Linux keeps time with '${clock:-unknown}' instead of the CPU clock, so the fast translator may refuse to run"; fi
+  if compgen -G '/dev/dri/renderD*' >/dev/null; then ok "graphics card"; else fail "no graphics card that Linux can render on"; fi
+  local ram free; ram=$(awk '/MemTotal/{print int($2/1048576+.5)}' /proc/meminfo); free=$(df -Pk "$HOME" | awk 'NR==2{print int($4/1048576)}')
+  if ((ram >= 16)); then ok "$ram GB of memory"; elif ((ram >= 12)); then warn "$ram GB of memory: enough to try, 16 GB is better"; else fail "$ram GB of memory: at least 12 GB is needed"; fi
+  if ((free >= 120)); then ok "$free GB free disk"; elif ((free >= 70)); then warn "$free GB free disk: tight, 120 GB is better"; else fail "$free GB free disk: at least 70 GB is needed"; fi
+  if ((bad)); then echo; echo "Fix the lines marked \"no\", then run this again."; else echo; echo "This PC looks able to run it."; fi
+  return $bad
+}
+need() { command -v reims-ctl >/dev/null || { echo "Run  ./windfall setup  first." >&2; exit 1; }; }
+
+case ${1:-help} in
+  check) check ;;
+  setup)
+    force=0; args=()
+    for a in "${@:2}"; do [[ $a == --force ]] && force=1 || args+=("$a"); done
+    check || ((force)) || exit 1
+    "$HERE/scripts/install-ctl.sh" "${args[@]}"
+    echo; reims-ctl doctor || true
+    echo; echo "Installed. Next:  ./windfall new" ;;
+  new)
+    need; version=${2:-latest}
+    [[ $version == latest || $version =~ ^(26|27)(\.[0-9]+)*$ || -f $version ]] || { echo "Choose macOS 26 or 27 (for example 27.3.1), \"latest\", or an .ipsw file. Older ones run several times slower." >&2; exit 2; }
+    echo "This downloads macOS (about 25 GB) from Apple. Apple's license allows macOS only on Apple computers."
+    read -rp "Continue? [y/N] " a; [[ $a == [yY]* ]] || exit 1
+    reims-ctl create "$NAME" --ipsw "$version" --start ;;
+  start) need; exec reims-ctl start "$NAME" "${@:2}" ;;
+  stop) need; exec reims-ctl stop "$NAME" "${@:2}" ;;
+  open) need; exec reims-ctl-gui ;;
+  status) need; reims-ctl list; echo; reims-ctl doctor ;;
+  update)
+    cd "$HERE"; git checkout -q Cargo.lock   # the build rewrites it
+    git -c user.name=Windfall -c user.email=windfall@localhost pull --no-rebase --no-edit https://github.com/steelbrain/reims-vgpu master
+    exec "$HERE/scripts/install-ctl.sh" ;;
+  -h | --help | help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac
