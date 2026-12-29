@@ -28,6 +28,26 @@ ok()   { printf '  \033[32mok\033[0m    %s\n' "$*"; }
 warn() { printf '  \033[33mnote\033[0m  %s\n' "$*"; }
 fail() { printf '  \033[31mno\033[0m    %s\n' "$*"; bad=1; }
 
+# Whether a real graphics card answers through Vulkan: a card alone is not enough, its driver is a separate package.
+vulkan() {
+  local v found='' fix='' said d dirs=(/usr/share/vulkan/icd.d /usr/local/share/vulkan/icd.d /etc/vulkan/icd.d "${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/icd.d")
+  if command -v vulkaninfo >/dev/null; then
+    said=$(timeout 30 vulkaninfo --summary 2>/dev/null || true)
+    if grep -qE 'deviceType *= *PHYSICAL_DEVICE_TYPE_(DISCRETE|INTEGRATED)_GPU' <<<"$said"; then ok "Vulkan driver"; return; fi
+  else
+    for d in "${dirs[@]}"; do if compgen -G "$d/*.json" >/dev/null; then found=1; fi; done
+    if [[ $found ]]; then warn "a Vulkan driver is installed, but it can't be tested until setup installs vulkan-tools: run check again after setup"; return; fi
+  fi
+  for v in $(cat /sys/class/drm/renderD*/device/vendor 2>/dev/null | sort -u); do
+    case $v in
+      0x1002) fix+=" AMD card (Arch): sudo pacman -S --needed vulkan-icd-loader vulkan-radeon." ;;
+      0x8086) fix+=" Intel graphics (Arch): sudo pacman -S --needed vulkan-icd-loader vulkan-intel." ;;
+      0x10de) fix+=" NVIDIA card: install NVIDIA's own driver, the version your distribution names for your card." ;;
+    esac
+  done
+  fail "no Vulkan driver works for your graphics card.${fix:- Install the Vulkan driver for your card.} If it is already installed, restart the PC"
+}
+
 check() {
   echo "Checking this PC:"
   [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] && ok "64-bit Linux PC" || fail "Windfall needs Linux on a 64-bit Intel or AMD PC"
@@ -40,7 +60,7 @@ check() {
   if [[ -r /dev/udmabuf && -w /dev/udmabuf ]]; then ok "GPU memory sharing (/dev/udmabuf)"; else warn "/dev/udmabuf cannot be opened yet: setup offers to fix this"; fi
   local clock; clock=$(cat /sys/devices/system/clocksource/clocksource0/current_clocksource 2>/dev/null || true)
   if [[ $clock == tsc ]]; then ok "steady CPU clock"; else warn "Linux keeps time with '${clock:-unknown}' instead of the CPU clock, so the fast translator may refuse to run"; fi
-  if compgen -G '/dev/dri/renderD*' >/dev/null; then ok "graphics card"; else fail "no graphics card that Linux can render on"; fi
+  if compgen -G '/dev/dri/renderD*' >/dev/null; then ok "graphics card"; vulkan; else fail "no graphics card that Linux can render on"; fi
   local ram free; ram=$(awk '/MemTotal/{print int($2/1048576+.5)}' /proc/meminfo); free=$(df -Pk "$HOME" | awk 'NR==2{print int($4/1048576)}')
   if ((ram >= 16)); then ok "$ram GB of memory"; elif ((ram >= 12)); then warn "$ram GB of memory: enough to try, 16 GB is better"; else fail "$ram GB of memory: at least 12 GB is needed"; fi
   if ((free >= 120)); then ok "$free GB free disk"; elif ((free >= 70)); then warn "$free GB free disk: tight, 120 GB is better"; else fail "$free GB free disk: at least 70 GB is needed"; fi
@@ -60,6 +80,7 @@ case ${1:-help} in
     echo; echo "Installed. Next:  ./windfall new" ;;
   new)
     need; version=${2:-latest}
+    check || { echo "Nothing was downloaded." >&2; exit 1; }
     [[ $version == latest || $version =~ ^(26|27)(\.[0-9]+)*$ || -f $version ]] || { echo "Choose macOS 26 or 27 (for example 27.3.1), \"latest\", or an .ipsw file. Older ones run several times slower." >&2; exit 2; }
     echo "This downloads macOS (about 25 GB) from Apple. Apple's license allows macOS only on Apple computers."
     read -rp "Continue? [y/N] " a; [[ $a == [yY]* ]] || exit 1
