@@ -72,6 +72,7 @@ check() {
 }
 # On one PC (macOS 27.3.1) the wheel did nothing the way upstream sends it, so it goes by the pointer device's own scrolling.
 WHEEL=REIMS_VGPU_WINDOW_WHEEL_POINTS=${MAC_WHEEL:-${WINDFALL_WHEEL:-40}}
+installed() { [[ -d ${XDG_DATA_HOME:-$HOME/.local/share}/reims-ctl/vms/$NAME ]]; }
 need() { command -v reims-ctl >/dev/null || { echo "Run  ./mac setup       first." >&2; exit 1; }; }
 
 case ${1:-help} in
@@ -82,9 +83,11 @@ case ${1:-help} in
     check || ((force)) || exit 1
     "$HERE/scripts/install-ctl.sh" "${args[@]}"
     echo; reims-ctl doctor || true
-    echo; echo "Installed. Next:  ./mac new" ;;
+    if installed; then echo; echo "Installed. Your Mac is still there. If it is running, shut it down first. Next:  ./mac start"
+    else echo; echo "Installed. Next:  ./mac new"; fi ;;
   new)
     need; version=${2:-latest}
+    if installed; then echo "You already have a Mac called \"$NAME\". Run  ./mac start  to start it, or set MAC_VM to another name to install a second one." >&2; exit 1; fi
     check || { echo "Nothing was downloaded." >&2; exit 1; }
     [[ $version == latest || $version =~ ^(26|27)(\.[0-9]+)*$ || -f $version ]] || { echo "Choose macOS 26 or 27 (for example 27.3.1), \"latest\", or an .ipsw file. Older ones run several times slower." >&2; exit 2; }
     echo "This downloads macOS (about 25 GB) from Apple. Apple's license allows macOS only on Apple computers."
