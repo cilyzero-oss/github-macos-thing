@@ -4440,6 +4440,13 @@ So the guest gets a mouse of its own, whose motion has no edge:
   `crates/reims-vgpu-window/src/game.rs`. On a device of several displays, a
   pointer gone past a shared edge ("A drag across displays") drives the guest's
   mouse from there once the guest hides its cursor.
+- **A cursor held still in sight** (this fork). A game may take the cursor off
+  the mouse and leave it in sight, so no hide tells of it. The window compares
+  the guest's cursor with the pointer at each move: where it stayed put for 100
+  ms of moves (250 ms with no button held), in which the guest answered (the
+  same settle, now for a cursor in sight too), the pointer drives the guest's
+  mouse until the cursor goes elsewhere for 60 ms. The window does not draw the
+  cursor meanwhile. Tested with a guest played by the tests, in no real game.
 - **The hidden cursor's place.** A hide whose cursor the tablet does not move is
   no game's. macOS hides the hardware cursor for as long as the guest's screen
   is recorded and draws the cursor into the recording itself: the framebuffer

@@ -137,9 +137,10 @@ pub trait PointerMotion: Send + Sync {
     /// where it takes motion; `None` where it shows it on one, or takes none.
     fn hidden_for(&self) -> Option<u64>;
     /// Counts, from now, the time the guest answers, until it has for `ns` nanoseconds
-    /// ([`Self::settled`]) or shows its cursor. It is asked at a hide's first move.
+    /// ([`Self::settled`]) or shows its cursor again. It is asked at a hide's first move, and as a
+    /// cursor in sight stays where it is under the pointer's moves.
     fn settle(&self, ns: u64);
-    /// Whether the guest, its cursor hidden all the while, has answered for the time the last
+    /// Whether the guest, its cursor hidden or in sight all the while, has answered for the time the last
     /// [`Self::settle`] asked for: a guest that stands still hides its cursor for longer than it
     /// means to.
     fn settled(&self) -> bool;

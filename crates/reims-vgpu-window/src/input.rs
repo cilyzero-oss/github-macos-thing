@@ -298,6 +298,9 @@ impl Guest {
             let events = self.keys.sync_modifiers(flags);
             self.send_keys(events);
         }
+        if self.buttons == 0 {
+            self.game.pressed(Some(OsClock::new().now_mono()));
+        }
         self.buttons |= bit;
         if self.away.is_away() {
             self.away_buttons();
@@ -319,6 +322,9 @@ impl Guest {
             return;
         }
         self.buttons &= !bit;
+        if self.buttons == 0 {
+            self.game.pressed(None);
+        }
         if self.away.is_away() {
             self.away_buttons();
             if self.buttons != 0 {
@@ -370,7 +376,12 @@ impl Guest {
             && over
             && !self.stands
             && let Some(motion) = self.motion.clone()
-            && let Some(hold) = self.game.begin_at(motion.as_ref(), point, now)
+            && let Some(hold) = self.game.begin_at(motion.as_ref(), point, now).or_else(|| {
+                let pressed = self.buttons != 0;
+                let cursor = at.cursor_point();
+                self.game
+                    .begin_pinned(motion.as_ref(), point, cursor, pressed, now)
+            })
         {
             self.hold = Some(hold);
             return;
@@ -490,6 +501,7 @@ impl Guest {
             return;
         }
         self.buttons = 0;
+        self.game.pressed(None);
         if self.away.is_away() {
             self.away_buttons();
         } else {
