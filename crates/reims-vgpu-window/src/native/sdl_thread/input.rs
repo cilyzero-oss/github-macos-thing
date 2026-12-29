@@ -225,6 +225,9 @@ pub(crate) struct Input {
     focused: bool,
     /// When the last wheel event in parts of a line came, in ns.
     precise_at: Option<u64>,
+    /// The points a line of a wheel scrolls through the guest's tablet, where the wheel goes there
+    /// ([`crate::env::WHEEL_POINTS_VAR`]).
+    wheel_points: Option<f64>,
     /// The touchpad's gesture under way in the guest.
     swipe: Option<Swipe>,
     /// The gesture on the host's touchpad whose fingers are on the guest's trackpad
@@ -274,6 +277,7 @@ impl Input {
     ) -> Input {
         Input {
             guest: Guest::with_links(beyond, motion),
+            wheel_points: crate::env::settings().wheel_points,
             ..Input::default()
         }
     }
@@ -480,9 +484,11 @@ impl Input {
         );
         let lines = (f64::from(wheel.lines.1), f64::from(wheel.lines.0));
         let sign = f64::from(sign);
+        let by_tablet = self.wheel_points.filter(|_| !wheel.fingers);
+        let points = by_tablet.unwrap_or(POINTS_PER_LINE);
         let smooth = (
-            fixed(sign * POINTS_PER_LINE * lines.0),
-            fixed(-sign * POINTS_PER_LINE * lines.1),
+            fixed(sign * points * lines.0),
+            fixed(-sign * points * lines.1),
         );
         if notches == (0, 0) && smooth == (0, 0) {
             return;
@@ -514,11 +520,12 @@ impl Input {
         if !wheel.fingers {
             self.end_swipe(None);
         }
-        if !self
-            .guest
-            .motion
-            .as_ref()
-            .is_some_and(|motion| motion.scrolled(scroll))
+        if by_tablet.is_some()
+            || !self
+                .guest
+                .motion
+                .as_ref()
+                .is_some_and(|motion| motion.scrolled(scroll))
         {
             self.guest.out.push(ToHost::Scroll(ScrollEvent {
                 dy: smooth.0,
@@ -1455,6 +1462,27 @@ mod tests {
         assert_eq!(ended(), 5);
         input.button_up(BUTTON_LEFT, &over);
         assert_eq!(ended(), 5);
+    }
+
+    /// With the wheel's points set, a wheel goes to the tablet by that distance, though the guest's
+    /// own devices would take it, and a touchpad's fingers still go to those.
+    #[test]
+    fn a_wheel_with_points_of_its_own_goes_to_the_tablet() {
+        let (mouse, mut input) = scrolling();
+        input.focus_gained();
+        let over = at((10.0, 10.0));
+        input.wheel_points = Some(40.0);
+        let _ = input.take();
+        let wheel = Wheel {
+            fingers: false,
+            ..fingers(1.0, 0)
+        };
+        input.wheel(wheel, &over);
+        assert_eq!(mouse.take_scrolled(), []);
+        let sent = input.take();
+        assert!(sent.contains(&turned((1, 0), (40 * 256, 0))), "{sent:?}");
+        input.wheel(fingers(0.5, 500), &over);
+        assert_eq!(mouse.take_scrolled().len(), 1);
     }
 
     /// An input whose guest's own devices take scrolling, and those devices.

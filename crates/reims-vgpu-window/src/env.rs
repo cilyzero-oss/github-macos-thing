@@ -10,6 +10,9 @@
 //!   as `60` or `59.94`: each window's display offers every size at that one rate alone, at most
 //!   its screen's (reims-vgpu-graphics' `Screen::fixed_rate`), titled or borderless. Default: the
 //!   screen's rates.
+//! - `REIMS_VGPU_WINDOW_WHEEL_POINTS` (Windfall's): the points a line of a mouse wheel scrolls,
+//!   above 0 and at most 1000. The wheel then always goes to the guest's tablet, by distance, and
+//!   never to the mouse of the guest's own driver. Linux and Windows hosts. Default: off.
 //! - `REIMS_VGPU_WINDOW_HOST_DRAG_URL`: `http://127.0.0.1:<port>/<path>` and nothing else (the
 //!   literal loopback address, a port in 1..=65535): a window with a real OS drop target reports
 //!   live drag enter/over/leave/drop events there (`crate::host_drag`). Any other value leaves
@@ -34,6 +37,8 @@ pub const SCREENS_VAR: &str = "REIMS_VGPU_WINDOW_SCREENS";
 pub const REFRESH_RATE_VAR: &str = "REIMS_VGPU_WINDOW_REFRESH_RATE";
 /// The highest refresh rate the variable takes, in hertz.
 pub const REFRESH_RATE_MAX_HZ: f64 = 1000.0;
+/// The wheel's variable.
+pub const WHEEL_POINTS_VAR: &str = "REIMS_VGPU_WINDOW_WHEEL_POINTS";
 /// The live host-drag endpoint's variable.
 pub const HOST_DRAG_URL_VAR: &str = "REIMS_VGPU_WINDOW_HOST_DRAG_URL";
 /// The live host-drag post's bearer token's variable.
@@ -53,6 +58,8 @@ pub struct Settings {
     pub screens: Vec<usize>,
     /// The one refresh rate each display offers, in thousandths of a hertz; `None` when unset.
     pub refresh_mhz: Option<u32>,
+    /// The points a line of a wheel scrolls through the guest's tablet; `None` when unset.
+    pub wheel_points: Option<f64>,
     /// Where live host-drag events go (`REIMS_VGPU_WINDOW_HOST_DRAG_URL`); `None` when unset or
     /// not a loopback URL.
     pub host_drag_url: Option<String>,
@@ -104,6 +111,13 @@ pub fn parse_refresh_rate(value: Option<&str>) -> Option<u32> {
     )]
     let mhz = (hz * 1000.0).round() as u32;
     (mhz > 0).then_some(mhz)
+}
+
+/// The points a line of a wheel scrolls, spaces aside: `None` for a value that is not a number
+/// above 0 and at most 1000.
+pub fn parse_wheel_points(value: Option<&str>) -> Option<f64> {
+    let points = value?.trim().parse::<f64>().ok()?;
+    (points > 0.0 && points <= 1000.0).then_some(points)
 }
 
 /// The live host-drag endpoint a value names, spaces aside: the value itself where it is the
@@ -187,6 +201,7 @@ pub fn settings() -> &'static Settings {
         }
         Settings {
             drag_out_dir,
+            wheel_points: parse_wheel_points(var(WHEEL_POINTS_VAR).as_deref()),
             refresh_mhz: parse_refresh_rate(var(REFRESH_RATE_VAR).as_deref()),
             host_drag_token: host_drag_token(drag_token.as_deref()),
             host_drag_url: host_drag_endpoint,
@@ -198,6 +213,15 @@ pub fn settings() -> &'static Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wheel_s_points_are_a_number_above_0_and_at_most_1000() {
+        assert_eq!(parse_wheel_points(Some(" 40 ")), Some(40.0));
+        for bad in ["", "0", "-1", "1001", "nan", "inf", "many"] {
+            assert_eq!(parse_wheel_points(Some(bad)), None, "{bad}");
+        }
+        assert_eq!(parse_wheel_points(None), None);
+    }
 
     /// Unset or unparsable values are the defaults
     #[test]

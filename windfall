@@ -20,6 +20,8 @@ Windfall: Apple Silicon macOS on an ordinary Linux PC
   ./windfall update           take upstream's newest fixes and rebuild
 
 The Mac is called "mac". Set WINDFALL_VM to use another name.
+One notch of the mouse wheel scrolls 40 points. Set WINDFALL_WHEEL to another distance, or to 0 for
+upstream's own wheel handling, when you run new or start.
 H
 }
 
@@ -67,6 +69,8 @@ check() {
   if ((bad)); then echo; echo "Fix the lines marked \"no\", then run this again."; else echo; echo "This PC looks able to run it."; fi
   return $bad
 }
+# On one PC (macOS 27.3.1) the wheel did nothing the way upstream sends it, so it goes by the pointer device's own scrolling.
+WHEEL=REIMS_VGPU_WINDOW_WHEEL_POINTS=${WINDFALL_WHEEL:-40}
 need() { command -v reims-ctl >/dev/null || { echo "Run  ./windfall setup  first." >&2; exit 1; }; }
 
 case ${1:-help} in
@@ -84,8 +88,10 @@ case ${1:-help} in
     [[ $version == latest || $version =~ ^(26|27)(\.[0-9]+)*$ || -f $version ]] || { echo "Choose macOS 26 or 27 (for example 27.3.1), \"latest\", or an .ipsw file. Older ones run several times slower." >&2; exit 2; }
     echo "This downloads macOS (about 25 GB) from Apple. Apple's license allows macOS only on Apple computers."
     read -rp "Continue? [y/N] " a; [[ $a == [yY]* ]] || exit 1
-    reims-ctl create "$NAME" --ipsw "$version" --start ;;
-  start) need; exec reims-ctl start "$NAME" "${@:2}" ;;
+    reims-ctl create "$NAME" --ipsw "$version"
+    reims-ctl set "$NAME" --env "$WHEEL" >/dev/null || true
+    exec reims-ctl start "$NAME" ;;
+  start) need; reims-ctl set "$NAME" --env "$WHEEL" >/dev/null || true; exec reims-ctl start "$NAME" "${@:2}" ;;
   stop) need; exec reims-ctl stop "$NAME" "${@:2}" ;;
   open) need; exec reims-ctl-gui ;;
   status) need; reims-ctl list; echo; reims-ctl doctor ;;
