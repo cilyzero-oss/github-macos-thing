@@ -5,8 +5,8 @@
 
 iso_name="reimsos"
 iso_label="REIMSOS_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"
-iso_publisher="Reims OS"
-iso_application="Reims OS installer"
+iso_publisher="macOS on a PC"
+iso_application="macOS on a PC: installer"
 iso_version="$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y.%m.%d)"
 install_dir="arch"
 buildmodes=('iso')

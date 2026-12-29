@@ -21,6 +21,7 @@ Apple Silicon macOS on an ordinary Linux PC
   ./mac start | stop          start or shut down the Mac
   ./mac open                  open the window that manages your Macs
   ./mac status                list your Macs, and check the install
+  ./mac dualboot [--remove]   add macOS to the menu the PC starts with: straight into the Mac, no desktop
   ./mac update                take the newest fixes (rebuilds, or downloads the newest release)
 
 In the Mac's window, Ctrl+Alt+M locks the mouse for a game that doesn't lock it, and lets it go again.
@@ -80,6 +81,34 @@ WHEEL=REIMS_VGPU_WINDOW_WHEEL_POINTS=${MAC_WHEEL:-${WINDFALL_WHEEL:-}}
 installed() { [[ -d ${XDG_DATA_HOME:-$HOME/.local/share}/reims-ctl/vms/$NAME ]]; }
 need() { command -v reims-ctl >/dev/null || { echo "Run  ./mac setup       first." >&2; exit 1; }; }
 
+# A PC set up from the USB installer runs nothing but the Mac, which gets what the PC has: a CPU for
+# each core, up to 8, as reims-ctl gives any VM, and the memory and disk below.
+PACKAGED=0
+# Its memory: all but 9 GB of the PC's, which are up to 4 for the translator, 2.5 for the graphics and
+# the rest for Linux; at most 64 GB, as the memory is made ready at each start. It is worked out at each
+# start, and set where the PC's memory is not what it was, so that a size set by hand stays.
+fit() {
+  ((PACKAGED)) || return 0
+  # Free memory in whole blocks, which the Mac's memory then takes as huge pages.
+  sudo -n sh -c 'echo 1 > /proc/sys/vm/compact_memory' 2>/dev/null || true
+  local ram was seen=${XDG_DATA_HOME:-$HOME/.local/share}/reims-ctl/pc-memory
+  ram=$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo); was=$(cat "$seen" 2>/dev/null || true)
+  if ((ram < 14)) || [[ $ram == "$was" ]]; then return 0; fi
+  if reims-ctl set "$NAME" --memory "$((ram - 9 > 64 ? 64 : ram - 9))G" >/dev/null 2>&1; then echo "$ram" > "$seen"; fi
+}
+# Its disk's size in GB: 85% of what is free, less 10. The file takes only what macOS writes.
+disk_gb() { df -Pk "$HOME" | awk 'NR==2{g=int($4/1048576*0.85)-10; if (g<64) g=64; if (g>2800) g=2800; print g}'; }
+
+# On a PC set up from the USB installer (os/), the system's packages bring the programs.
+if [[ -f /opt/reims-vgpu/packaged.toml && $HERE == /usr/bin ]]; then
+  PACKAGED=1
+  case ${1:-help} in
+    setup) echo "This is part of the system, so there is nothing to set up. Next:  mac new"; exit 0 ;;
+    update) exec reims-ctl update ;;
+    dualboot) echo "This PC starts straight into macOS already."; exit 0 ;;
+  esac
+fi
+
 case ${1:-help} in
   check) check ;;
   setup)
@@ -102,12 +131,19 @@ case ${1:-help} in
     [[ $version == latest || $version =~ ^(26|27)(\.[0-9]+)*$ || -f $version ]] || { echo "Choose macOS 26 or 27 (for example 27.3.1), \"latest\", or an .ipsw file. Older ones run several times slower." >&2; exit 2; }
     echo "This downloads macOS (about 25 GB) from Apple. Apple's license allows macOS only on Apple computers."
     read -rp "Continue? [y/N] " a; [[ $a == [yY]* ]] || exit 1
-    reims-ctl create "$NAME" --ipsw "$version"
+    size=(); if ((PACKAGED)); then size=(--disk-size "$(disk_gb)G"); fi
+    reims-ctl create "$NAME" --ipsw "$version" "${size[@]}"
+    # The download, 25 GB: the PC needs it no more.
+    if ((PACKAGED)) && [[ $version == latest ]]; then rm -f "${XDG_DATA_HOME:-$HOME/.local/share}"/reims-ctl/installers/*.ipsw; fi
     reims-ctl set "$NAME" --env "$WHEEL" >/dev/null || true
-    exec reims-ctl start "$NAME" ;;
-  start) need; reims-ctl set "$NAME" --env "$WHEEL" >/dev/null || true; exec reims-ctl start "$NAME" "${@:2}" ;;
+    fit; exec reims-ctl start "$NAME" ;;
+  start) need; reims-ctl set "$NAME" --env "$WHEEL" >/dev/null || true; fit; exec reims-ctl start "$NAME" "${@:2}" ;;
   stop) need; exec reims-ctl stop "$NAME" "${@:2}" ;;
   open) need; exec reims-ctl-gui ;;
+  dualboot)
+    need; if [[ ${2:-} != --remove ]] && ! installed; then echo "Install the Mac first:  ./mac new" >&2; exit 1; fi
+    [[ -f $HERE/os/dualboot/dualboot.sh ]] || { echo "This copy has no dual boot in it; the source from GitHub has." >&2; exit 1; }
+    exec bash "$HERE/os/dualboot/dualboot.sh" "${@:2}" ;;
   status) need; reims-ctl list; echo; reims-ctl doctor ;;
   update)
     [[ ! $packed ]] || exec reims-ctl update

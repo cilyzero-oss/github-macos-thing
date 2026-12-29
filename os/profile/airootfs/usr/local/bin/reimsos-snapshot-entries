@@ -19,8 +19,8 @@ if [[ ! -f $conf ]]; then
     exit 0
 fi
 if grep -q '^TARGET_OS_NAME=' "$conf"; then
-    sed -i 's|^TARGET_OS_NAME=.*|TARGET_OS_NAME="Reims OS"|' "$conf"
+    sed -i 's|^TARGET_OS_NAME=.*|TARGET_OS_NAME="macOS on a PC"|' "$conf"
 else
-    printf '%s\n' 'TARGET_OS_NAME="Reims OS"' >> "$conf"
+    printf '%s\n' 'TARGET_OS_NAME="macOS on a PC"' >> "$conf"
 fi
 grep -n '^TARGET_OS_NAME=' "$conf"

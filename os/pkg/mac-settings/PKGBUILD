@@ -1,0 +1,24 @@
+# What macOS on a PC adds to an installed Reims OS: the session starts straight into macOS, the
+# `mac` command, and the system's name. It is a package of its own, so that reims-vgpu's
+# releases, which update Reims OS's packages (reimsos-channel), leave it in place.
+#
+# os/build-pkgs.sh builds it, setting REIMSOS_PKGVER and REIMS_SRC.
+pkgname=mac-settings
+pkgver=${REIMSOS_PKGVER:?os/build-pkgs.sh sets REIMSOS_PKGVER}
+pkgrel=1
+pkgdesc="macOS on a PC: starts a Reims OS straight into macOS"
+arch=(any)
+license=('GPL-2.0-or-later OR LGPL-3.0-or-later')
+depends=(reimsos-settings reims-vgpu foot curl networkmanager power-profiles-daemon)
+
+package() {
+    local here=$startdir
+    install -Dm755 "$REIMS_SRC/mac" "$pkgdir/usr/bin/mac"
+    install -Dm755 "$here/mac-session" "$pkgdir/usr/lib/mac-session/mac-session"
+    install -Dm644 "$here/70-mac.conf" "$pkgdir/etc/sway/config.d/70-mac.conf"
+    install -Dm644 "$here/reimsos-mac-branding.hook" "$pkgdir/usr/share/libalpm/hooks/reimsos-mac-branding.hook"
+    install -Dm644 "$here/mac-performance.service" "$pkgdir/usr/lib/systemd/system/mac-performance.service"
+    # Not multi-user.target: power-profiles-daemon starts after that one, and it would wait for itself.
+    install -dm755 "$pkgdir/usr/lib/systemd/system/graphical.target.wants"
+    ln -s ../mac-performance.service "$pkgdir/usr/lib/systemd/system/graphical.target.wants/"
+}

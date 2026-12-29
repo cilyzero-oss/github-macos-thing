@@ -279,7 +279,7 @@ if [[ -n $repo ]]; then
     mkdir -p "$db"
     pacman --config "$profile/pacman.conf" --dbpath "$db" -Sy > /dev/null
     mapfile -t deps < <(pacman --config "$profile/pacman.conf" --dbpath "$db" -Up \
-        --print-format '%n' "$carried"/*.pkg.tar.zst | grep -vxE 'reimsos|reimsos-settings|reims-vgpu')
+        --print-format '%n' "$carried"/*.pkg.tar.zst | grep -vxE 'reimsos|reimsos-settings|reims-vgpu|mac-settings')
     ((${#deps[@]} > 0)) || die "found no dependencies of the packages in $repo"
     pacman --config "$profile/pacman.conf" --dbpath "$db" -Sw --noconfirm --cachedir "$carried" \
         "${deps[@]}" > /dev/null
@@ -313,7 +313,7 @@ shopt -s nullglob
 isos=("$work"/iso-out/*.iso)
 ((${#isos[@]} == 1)) || die "mkarchiso wrote ${#isos[@]} ISOs, not one: ${isos[*]}"
 iso=${isos[0]}
-name=reimsos-${version:-$(date -u +%Y.%m.%d)}-x86_64
+name=macos-pc-installer-${version:-$(date -u +%Y.%m.%d)}-x86_64
 mv -f "$iso" "$out/$name.iso"
 # The live system's packages, then the repository's, each `name version`.
 {

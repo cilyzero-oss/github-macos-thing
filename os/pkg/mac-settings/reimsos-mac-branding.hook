@@ -1,0 +1,16 @@
+# Names the system macOS on a PC after reimsos-branding.hook has named it Reims OS: pacman runs hooks in
+# the order of their names. ID stays reimsos, which it is underneath.
+[Trigger]
+Type = Package
+Operation = Install
+Operation = Upgrade
+Target = filesystem
+Target = lsb-release
+Target = cachyos-hooks
+Target = reimsos-settings
+Target = mac-settings
+
+[Action]
+Description = Naming the system macOS on a PC...
+When = PostTransaction
+Exec = /usr/bin/sed -i -e 's/^NAME=.*/NAME="macOS on a PC"/' -e 's/^PRETTY_NAME=.*/PRETTY_NAME="macOS on a PC (based on Reims OS)"/' /etc/os-release

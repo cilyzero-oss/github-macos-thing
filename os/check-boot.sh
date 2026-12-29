@@ -117,8 +117,8 @@ test_disk=${test_stall#*:*:}
 [[ -z $test_stall || -f $test_disk ]] || die "no disk at $test_disk (CHECK_BOOT_TEST_ONLY_STALL)"
 
 shopt -s nullglob
-isos=("$src"/reimsos-*.iso)
-((${#isos[@]} == 1)) || die "$src holds ${#isos[@]} reimsos-*.iso, not one"
+isos=("$src"/macos-pc-installer-*.iso)
+((${#isos[@]} == 1)) || die "$src holds ${#isos[@]} macos-pc-installer-*.iso, not one"
 iso=${isos[0]}
 
 # The VMs' sockets, in a directory of their own: a socket's path has at most 107 bytes.

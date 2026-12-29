@@ -55,7 +55,7 @@ conf=$root$esp/limine.conf
 }
 # The machine-id comment goes under the entry's name, where the entry tool's documentation has it:
 # above the name it belongs to no entry.
-sed -i -e '/^comment: machine-id=/{N;s|^\(.*\)\n\(/+\)CachyOS$|\2Reims OS\n\1|}' "$conf"
+sed -i -e '/^comment: machine-id=/{N;s|^\(.*\)\n\(/+\)CachyOS$|\2macOS on a PC\n\1|}' "$conf"
 
 # The top-level entries of the limine.conf in $1, each with its sub-entries; before them the
 # macros the file sets. A machine-id comment above the first entry, where CachyOS's installer
@@ -84,7 +84,7 @@ entries() {
             entry
             title=${BASH_REMATCH[2]} roots=
             # A second Reims OS would have the same name in the menu.
-            [[ $title != 'Reims OS' ]] || title+=' (installed before)'
+            [[ $title != 'macOS on a PC' ]] || title+=' (installed before)'
             block=$'\n'/${BASH_REMATCH[1]}$title$'\n'$id
             id=
         elif [[ -z $title ]]; then

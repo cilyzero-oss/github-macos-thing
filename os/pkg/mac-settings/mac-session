@@ -1,0 +1,68 @@
+#!/bin/bash
+# What macOS on a PC's session is (/etc/sway/config.d/70-mac.conf): a black full screen that the
+# Mac's own covers. The first time it sets macOS up; from then on it starts it, and turns the PC
+# off once macOS has shut down. A key pressed while the screen is black before macOS starts, which
+# nothing on the screen names, or macOS ending any other way, brings up a menu. Part of macOS on a PC, GPL-2.0-or-later OR LGPL-3.0-or-later.
+set -u
+name=${MAC_VM:-mac}
+data=${XDG_DATA_HOME:-$HOME/.local/share}/reims-ctl
+log=/tmp/mac-start.log
+
+have()    { reims-ctl show "$name" >/dev/null 2>&1; }
+running() { reims-ctl list 2>/dev/null | awk -v n="$name" '$1 == n && $2 ~ /^(running|paused|suspending)$/ { f = 1 } END { exit !f }'; }
+online()  { curl -sfI --max-time 10 -o /dev/null https://www.apple.com/; }
+say()     { printf '\n\033[1m%s\033[0m\n' "$*"; }
+# The key pressed for a question, in lower case; empty for Enter.
+ask()     { read -rsn1 -p "$1 " answer || exit 0; answer=${answer,,}; echo; }
+front()   { swaymsg '[app_id="^mac-session$"] focus, fullscreen enable' >/dev/null 2>&1 || true; }
+# Whether macOS itself shut down: 6 is QEMU's ShutdownCause for that (guest-shutdown), in the
+# last request to shut down that its log has.
+shut_down() { [[ $(grep -o 'qemu_system_shutdown_request reason=[0-9]*' "$data/vms/$name/logs/qemu.log" 2>/dev/null | tail -n 1) == *=6 ]]; }
+
+menu() {
+  while :; do
+    front
+    ask "Enter: start macOS   w: Wi-Fi   m: this Mac's memory and settings   t: terminal   r: restart the PC   o: turn it off  "
+    case $answer in
+      w) nmtui connect ;;
+      m) reims-ctl-gui >/dev/null 2>&1; clear ;;
+      t) bash; clear ;;
+      r) exec systemctl reboot ;;
+      o) exec systemctl poweroff ;;
+      *) return ;;
+    esac
+  done
+}
+
+while ! have; do
+  clear
+  say "Next: macOS itself."
+  echo "This downloads macOS (about 25 GB) from Apple and installs it on this PC. It can take an hour or more."
+  until online; do
+    say "This PC isn't online yet."
+    ask "Enter: choose a Wi-Fi network   r: try again   t: terminal   o: turn the PC off  "
+    case $answer in r) ;; t) bash ;; o) exec systemctl poweroff ;; *) nmtui connect ;; esac
+  done
+  mac new && break
+  say "macOS isn't installed yet. What it said is above. A download picks up where it stopped."
+  ask "Enter: try again   t: terminal   o: turn the PC off  "
+  case $answer in t) bash ;; o) exec systemctl poweroff ;; esac
+done
+
+if ! running; then
+  clear
+  if read -rsn1 -t 2; then menu; fi
+fi
+while :; do
+  clear
+  if ! running && ! mac start >"$log" 2>&1 && ! running; then
+    front; cat "$log"
+    say "macOS did not start."
+    menu; continue
+  fi
+  while running; do sleep 2; done
+  if shut_down; then systemctl poweroff && exec sleep infinity; fi
+  clear
+  say "macOS isn't running."
+  menu
+done

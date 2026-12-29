@@ -1,8 +1,8 @@
 #!/bin/bash
-# Tells the person in the live session, in a bar over the installer, that no disk of this computer
-# has room for a macOS VM beside Reims OS. The installer's welcome page refuses a computer whose
-# disks are too small for the system (reimsos-welcome.conf), and knows nothing of VMs. The disk
-# the live system runs from is left out, which that page counts.
+# Tells the person in the live session, in a bar over the installer, what would keep macOS from
+# running on this computer, before anything is installed. The installer's welcome page refuses a
+# computer with too little disk or memory (reimsos-welcome.conf), but counts the disk the live
+# system runs from, and knows nothing of what a VM needs of the CPU.
 set -u
 medium=$(findmnt -nro SOURCE /run/archiso/bootmnt)
 parent=$(lsblk -nro PKNAME "$medium" 2> /dev/null | head -n 1)
@@ -10,13 +10,40 @@ parent=$(lsblk -nro PKNAME "$medium" 2> /dev/null | head -n 1)
 largest=$(lsblk -bdnro PATH,TYPE,RO,SIZE | awk -v medium="$medium" '
     $1 != medium && $2 == "disk" && $3 == 0 && $1 !~ /^\/dev\/(zram|fd)/ && $4 > max { max = $4 }
     END { printf "%d", max / 1024 ^ 3 }')
+problems=()
 if ((largest == 0)); then
-    text='No disk to install Reims OS on is connected.'
-elif ((largest < 32)); then
-    text="The largest disk has $largest GiB, and Reims OS needs 32 GiB, without a VM."
+    problems+=('No disk to install on is connected.')
 elif ((largest < 100)); then
-    text="The largest disk has $largest GiB. Reims OS fits, but a macOS VM needs 40 GiB more, and grows as you use it."
-else
-    exit 0
+    problems+=("The largest disk has $largest GiB, and this needs 100 GiB.")
 fi
-exec swaynag -t warning -m "$text"
+# Opened, not looked for: the node is there with virtualization off too, and opening it loads KVM.
+if ! sudo -n sh -c ': <> /dev/kvm' 2> /dev/null; then
+    problems+=("Virtualization is off, and macOS can't run without it: turn on VT-x (Intel) or SVM (AMD) in the BIOS.")
+fi
+# A graphics card with a Vulkan driver, which macOS's picture is drawn by. NVIDIA's own driver comes
+# with the install, so its cards are taken; "safe graphics" (nomodeset) loads no driver to ask.
+vulkan() {
+    grep -qw nomodeset /proc/cmdline && return 0
+    grep -lx 0x03.... /sys/bus/pci/devices/*/class | sed 's/class$/vendor/' | xargs -r cat | grep -qx 0x10de && return 0
+    timeout 30 vulkaninfo --summary 2> /dev/null | grep -qE 'deviceType *= *PHYSICAL_DEVICE_TYPE_(DISCRETE|INTEGRATED)_GPU'
+}
+if ! vulkan; then
+    problems+=("No graphics card with a Vulkan driver was found, and macOS can't run without one.")
+fi
+if ! grep -qw avx2 /proc/cpuinfo; then
+    problems+=("This processor lacks AVX2, so macOS would be several times slower.")
+fi
+# A bar for each, as one shows a single line.
+for text in "${problems[@]}"; do swaynag -t warning -m "$text" & done
+# The installer needs a network, and has no page to choose one: a bar does while there is none.
+sleep 15
+while sleep 3; do
+    [[ $(nmcli -g CONNECTIVITY general) == none ]] || continue
+    swaynag -t warning -m "This PC isn't online, which the installer needs. Plug in a cable, or:" \
+        -Z 'Choose a Wi-Fi network' 'foot --title Wi-Fi nmtui connect' -s 'Hide' &
+    bar=$!
+    until [[ $(nmcli -g CONNECTIVITY general) != none ]] || ! kill -0 $bar 2> /dev/null; do sleep 2; done
+    kill $bar 2> /dev/null && continue
+    # Hidden, or its button was pressed.
+    sleep 60
+done

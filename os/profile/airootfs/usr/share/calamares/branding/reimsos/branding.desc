@@ -18,11 +18,11 @@ windowPlacement: center
 sidebar: widget
 navigation: widget
 strings:
-    productName:         Reims OS
-    shortProductName:    Reims OS
-    versionedName:       Reims OS
-    shortVersionedName:  Reims OS
-    bootloaderEntryName: Reims OS
+    productName:         macOS on a PC
+    shortProductName:    macOS on a PC
+    versionedName:       macOS on a PC
+    shortVersionedName:  macOS on a PC
+    bootloaderEntryName: macOS on a PC
 images:
     productLogo:         "reims-vgpu-mark-512.png"
     productIcon:         "reims-vgpu-icon-256.png"

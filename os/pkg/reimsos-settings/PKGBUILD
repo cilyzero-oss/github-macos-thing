@@ -68,7 +68,7 @@ package() {
 
     printf '%s\n' 'NAME="Reims OS"' 'PRETTY_NAME="Reims OS"' 'ID=reimsos' 'ID_LIKE=arch' \
         'BUILD_ID=rolling' "VERSION_ID=$REIMSOS_VERSION" \
-        'HOME_URL="https://github.com/steelbrain/reims-vgpu"' > "$lib/reimsos/os-release"
+        'HOME_URL="https://github.com/cilyzero-oss/github-macos-thing"' > "$lib/reimsos/os-release"
     chmod 644 "$lib/reimsos/os-release"
     install -Dm755 "$here/reimsos-branding" "$lib/reimsos/reimsos-branding"
     install -Dm644 "$here/reimsos-branding.hook" "$pkgdir/usr/share/libalpm/hooks/reimsos-branding.hook"

@@ -35,6 +35,37 @@ cd ~/macos-on-pc
 programs keep their upstream names (`reims-ctl`), so upstream's [documentation](../docs/using-reims-ctl.md)
 applies and its fixes merge cleanly.
 
+## Or give it a whole PC
+
+[os/](../os) builds a USB installer. It sets a PC up to start straight into macOS, with a small Linux
+underneath: no desktop, and shutting macOS down turns the PC off. The Mac gets the memory, CPU cores
+and disk space that the PC can spare.
+
+1. Write the image to a USB stick of 2 GB or more. **This erases the stick.** Use balenaEtcher, or
+   `sudo dd if=macos-pc-installer-….iso of=/dev/disk/by-id/usb-… bs=4M conv=fsync status=progress`
+2. Turn on virtualization (SVM or VT-x) and turn off Secure Boot in the PC's firmware settings, then
+   start the PC from the stick.
+3. The installer asks which disk to use and asks again before it writes. **"Erase disk" deletes everything
+   on that disk.** Needs 100 GB and an internet connection.
+4. After the restart, the PC downloads macOS from Apple and installs it.
+
+To join a Wi-Fi network later, press Ctrl+Alt+Win to leave the Mac's keyboard, then Win+W.
+
+To build the image, as root on Arch Linux (or in its `base-devel` container, run with `--privileged`):
+
+```sh
+os/build-pkgs.sh --out /tmp/usb/repo
+os/build-iso.sh --out /tmp/usb/iso --repo /tmp/usb/repo
+```
+
+The installer is upstream's Reims OS with this start-up in place of its desktop.
+
+## Or choose at start-up
+
+On a PC that has the Mac in a window already, `./mac dualboot` adds "macOS" to its boot menu, beside your
+Linux: that entry starts straight into the Mac, full screen, with no desktop. It uses the same Mac, needs
+no partition, and `./mac dualboot --remove` takes it away. It works with systemd-boot and GRUB.
+
 ## What it needs
 
 - Linux 7.2 or newer on an Intel Core (5th generation or later) or AMD Zen CPU, with `/dev/kvm`

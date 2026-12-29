@@ -29,7 +29,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 src=$(cd "$here/.." && pwd -P)
 out=$PWD/out/repo
-only=reimsos-settings,reimsos,reims-vgpu
+only=reimsos-settings,reimsos,reims-vgpu,mac-settings
 work=/tmp/reimsos-pkgs
 
 die() {

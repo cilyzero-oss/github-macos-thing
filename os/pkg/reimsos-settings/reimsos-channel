@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Reims OS's repository of its own packages, [reimsos]: reims-vgpu's GitHub releases, each of
+# The repository of its own packages, [reimsos]: this fork's GitHub releases, each of
 # which carries reims-vgpu, reimsos and reimsos-settings with a pacman database (os/build-pkgs.sh,
 # .github/release.sh). It follows the weekly releases, or the nightly ones.
 #
@@ -38,7 +38,7 @@
 # REIMS_CTL_RELEASES names another address than GitHub's, for the check in os/check-pkgs.sh.
 set -euo pipefail
 
-releases=${REIMS_CTL_RELEASES:-https://github.com/steelbrain/reims-vgpu/releases}
+releases=${REIMS_CTL_RELEASES:-https://github.com/cilyzero-oss/github-macos-thing/releases}
 conf=/etc/pacman.conf
 list=/etc/pacman.d/reimsos-mirrorlist
 none=/var/lib/reimsos/no-repository
@@ -71,7 +71,7 @@ write_none() {
 write_list() {
     local nightly=${1:-} new
     new=$(
-        echo "# Reims OS's packages, from reims-vgpu's releases. reims-ctl update writes this file"
+        echo "# Reims OS's packages, from the project's releases. reims-ctl update writes this file"
         echo "# (/usr/lib/reimsos/reimsos-channel), and --channel stable or nightly chooses."
         echo 'SigLevel = Never'
         [[ -z $nightly ]] || echo "Server = $releases/download/$nightly"

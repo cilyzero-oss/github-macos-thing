@@ -53,6 +53,10 @@ swaybg
 foot
 qt6-wayland
 mesa
+# AMD's and Intel's Vulkan drivers, by which reimsos-live-disk tells whether macOS can run here.
+vulkan-radeon
+vulkan-intel
+vulkan-tools
 noto-fonts
 ttf-dejavu
 

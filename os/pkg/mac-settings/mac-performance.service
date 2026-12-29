@@ -1,0 +1,11 @@
+# The PC's CPU at its performance setting while it runs macOS, which the CPU limits; on a laptop, only
+# where it starts on mains power. `powerprofilesctl set balanced` takes it back until the next start.
+[Unit]
+Description=CPU performance mode for macOS
+After=power-profiles-daemon.service
+Wants=power-profiles-daemon.service
+ConditionACPower=true
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'powerprofilesctl set performance || for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance > "$g" || true; done'

@@ -22,7 +22,7 @@ Presentation {
             font.pixelSize: 18
             wrapMode: Text.WordWrap
             horizontalAlignment: Text.AlignLeft
-            text: "Installing Reims OS.\n\nThe installer downloads CachyOS's packages for the system and its sway session, so the computer needs its network until the install ends. reims-ctl, the QEMU it runs and Reims OS's settings come from this ISO."
+            text: "Installing macOS on a PC.\n\nThis part sets up the small Linux that runs underneath, and downloads its packages, so keep the PC online. After the restart, the PC downloads macOS from Apple and installs it.\n\nIt is built on Reims OS and reims-vgpu by steelbrain and contributors, and on CachyOS and Arch Linux, and it is not connected with Apple."
         }
     }
 }

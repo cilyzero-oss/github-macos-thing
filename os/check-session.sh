@@ -344,7 +344,7 @@ comment: machine-id=11111111111111111111111111111111
   cmdline: quiet rw root=UUID=aaaa
 
   //Snapshots
-/+Reims OS
+/+macOS on a PC
 comment: machine-id=22222222222222222222222222222222
   //linux-cachyos
   cmdline: quiet root=UUID=aaaa
@@ -364,11 +364,11 @@ printf '%s\n' 'timeout: 5' 'default_entry: 2' '' 'comment: machine-id=3333333333
 echo 'ESP_PATH="/boot"' > "$root/etc/default/limine"
 "$entries" "$root"
 cp "$boot/limine.conf" "$out/limine.conf"
-check "Limine's menu has Reims OS first, then the other systems, less one whose disk is gone" test \
+check "Limine's menu has macOS on a PC first, then the other systems, less one whose disk is gone" test \
     "$(grep -E '^/[^/]' "$boot/limine.conf" | paste -sd ,)" == \
-    '/+Reims OS,/+Other systems and bootloaders,/+CachyOS,/+Reims OS (installed before),/EFI fallback,/Arch Linux'
-check "Reims OS's machine-id is under its name" \
-    grep -qx 'comment: machine-id=33333333333333333333333333333333' <(grep -A 1 -x '/+Reims OS' "$boot/limine.conf")
+    '/+macOS on a PC,/+Other systems and bootloaders,/+CachyOS,/+macOS on a PC (installed before),/EFI fallback,/Arch Linux'
+check "macOS on a PC's machine-id is under its name" \
+    grep -qx 'comment: machine-id=33333333333333333333333333333333' <(grep -A 1 -x '/+macOS on a PC' "$boot/limine.conf")
 # shellcheck disable=SC2016 # a macro of limine.conf's
 check "each with its machine-id and what is under it" test \
     "$(grep -A 5 '^/+CachyOS$' "$boot/limine.conf" | tr -s ' \n' ' ')" == \

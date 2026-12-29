@@ -75,6 +75,7 @@ build() {
     # version line the release's (crates/reims-ctl/build.rs).
     REIMS_INSTALL_SKIP_HOST_CHECKS=1 \
         XDG_DATA_HOME="$srcdir/stage/data" XDG_CACHE_HOME="$srcdir/stage/cache" \
+        REIMS_VGPU_RELEASES=https://github.com/cilyzero-oss/github-macos-thing/releases \
         CARGO_INSTALL_ROOT="$srcdir/stage/cargo" CARGO_TARGET_DIR="$srcdir/target" \
         REIMS_VGPU_VERSION="$REIMSOS_VERSION" \
         "$src/scripts/install-ctl.sh" --yes

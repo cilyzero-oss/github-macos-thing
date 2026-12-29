@@ -21,7 +21,7 @@ repo=/usr/share/reimsos/repo
 work=/run/reimsos-install
 
 [[ -f $repo/reimsos.db ]] || {
-    echo "reimsos-install-packages: this image has no repository of Reims OS's packages ($repo)" >&2
+    echo "reimsos-install-packages: this image has no repository of macOS on a PC's packages ($repo)" >&2
     exit 1
 }
 [[ -f $root/etc/pacman.conf ]] || {
@@ -31,16 +31,16 @@ work=/run/reimsos-install
 
 mkdir -p "$root$work/repo"
 cp -L "$repo"/reimsos.db "$repo"/reimsos.files "$repo"/*.pkg.tar.zst "$root$work/repo/"
-printf '%s\n' "# Reims OS's packages from the installer's image, for this install alone." \
+printf '%s\n' "# macOS on a PC's packages from the installer's image, for this install alone." \
     '[options]' 'Architecture = auto' 'CheckSpace' '' \
     '[reimsos]' 'SigLevel = Never' "Server = file://$work/repo" > "$root$work/pacman.conf"
 
 status=0
-pacman --sysroot "$root" --config "$work/pacman.conf" -Sy --noconfirm --needed reimsos || status=$?
+pacman --sysroot "$root" --config "$work/pacman.conf" -Sy --noconfirm --needed reimsos mac-settings || status=$?
 rm -f "$root"/var/lib/pacman/sync/reimsos.db "$root"/var/lib/pacman/sync/reimsos.files
 rm -rf "${root:?}$work"
 if ((status != 0)); then
     echo "reimsos-install-packages: pacman could not install reimsos (exit $status)" >&2
     exit "$status"
 fi
-pacman --sysroot "$root" -Q reimsos reimsos-settings reims-vgpu
+pacman --sysroot "$root" -Q reimsos reimsos-settings reims-vgpu mac-settings
