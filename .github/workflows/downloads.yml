@@ -127,7 +127,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Compile the packages
-        run: os/build-pkgs.sh --out "$GITHUB_WORKSPACE/out/repo"
+        run: |
+          os/build-pkgs.sh --out "$GITHUB_WORKSPACE/out/repo"
+          bsdtar xOf out/repo/reims-vgpu-*.pkg.tar.zst opt/reims-vgpu/bin/reims-ctl > /tmp/packed-ctl
+          grep -qaF "$GITHUB_REPOSITORY/releases" /tmp/packed-ctl ||
+            { echo "::error::the packaged reims-ctl does not update from this repository"; exit 1; }
       - name: Build the image
         run: |
           os/build-iso.sh --out "$GITHUB_WORKSPACE/out/iso" --work /tmp/iso-work \
