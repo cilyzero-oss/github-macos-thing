@@ -594,6 +594,8 @@ package() { # PLATFORM VERSION STAGE OUT
   [[ $platform != windows-* ]] || opener "$root"
   if [[ $platform == macos-* ]]; then carried=$(homebrew_carried "$root") || die "the archive can't carry Homebrew's libraries"; fi
   cp "$ROOT/LICENSE" "$root/"
+  # This fork's one command, which runs the programs beside it.
+  [[ $platform != linux-x86_64 ]] || cp "$ROOT/mac" "$root/"
   cp -R "$ROOT/LICENSES" "$root/"
   cp "$ROOT/vendor/qemu/COPYING" "$ROOT/vendor/qemu/LICENSE" "$root/third-party/qemu/"
   # The static libbz2 of user_install.

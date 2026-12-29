@@ -7,7 +7,20 @@ This is a fork of [reims-vgpu](https://github.com/steelbrain/reims-vgpu) by stee
 Iqbal) and contributors. Nearly all of the work here is theirs. This fork narrows it to one job and
 puts one command in front of it.
 
-## Use it
+## Get it without compiling
+
+```sh
+curl -fsSL https://github.com/cilyzero-oss/github-macos-thing/releases/latest/download/get.sh | sh
+cd ~/macos-on-pc
+./mac new       # downloads the newest macOS from Apple and installs it
+./mac start     # from then on
+```
+
+The [releases page](https://github.com/cilyzero-oss/github-macos-thing/releases) has the files, their
+source and what your system needs. GitHub builds them from this repository:
+[downloads.yml](workflows/downloads.yml), started by hand under Actions, "Ready-made downloads".
+
+## Or compile it yourself
 
 ```sh
 ./mac check     # can this PC run it? changes nothing
@@ -48,8 +61,9 @@ Apple computers; no Apple software is included here, and what you install is you
 Every change is in this repository's git history, after upstream commit `316a703` (29 December 2026):
 the `mac` command, the app's name and icon, how games lock the mouse, and this page. (`windfall` is the
 command's old name, and still works.) Upstream's own page is
-[README.md](../README.md). `./mac update`
-merges upstream's newer work and rebuilds; use it instead of `reims-ctl update`.
+[README.md](../README.md). In a checkout, `./mac update`
+merges upstream's newer work and rebuilds; use it there instead of `reims-ctl update`. In a ready-made
+download it gets this repository's newest release.
 
 ## License
 

@@ -27,8 +27,12 @@ use std::time::Duration;
 /// This reims-ctl's own version, `2026-12-05.c5bc54c`, as its build read it.
 pub const VERSION: &str = env!("REIMS_CTL_VERSION");
 
-/// Where the releases are.
-pub const RELEASES: &str = "https://github.com/steelbrain/reims-vgpu/releases";
+/// Where the releases are: the ones of the repository that built this, where its build names them
+/// in `REIMS_VGPU_RELEASES` (`.github/workflows/downloads.yml`), else upstream's.
+pub const RELEASES: &str = match option_env!("REIMS_VGPU_RELEASES") {
+    Some(at) => at,
+    None => "https://github.com/steelbrain/reims-vgpu/releases",
+};
 
 /// The most a page read whole may hold: SHA256SUMS or `releases.atom`.
 const PAGE_LIMIT: u64 = 8 << 20;
