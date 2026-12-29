@@ -39,7 +39,8 @@ applies and its fixes merge cleanly.
 
 The [newest release](https://github.com/cilyzero-oss/github-macos-thing/releases/latest) has a USB installer,
 `macos-pc-installer-….iso`, built from [os/](../os). It sets a PC up to start straight into macOS, with a small Linux
-underneath: no desktop, and shutting macOS down turns the PC off. The Mac gets the memory, CPU cores
+underneath: no desktop, and shutting macOS down turns the PC off. macOS fills each of the PC's screens, up
+to four, and its Restart restarts the PC. The Mac gets the memory, CPU cores
 and disk space that the PC can spare.
 
 1. Write the image to a USB stick of 2 GB or more. **This erases the stick.** Use balenaEtcher, or
@@ -72,8 +73,11 @@ no partition, and `./mac dualboot --remove` takes it away. It is for systemd-boo
 
 - **That entry asks for no Linux password.** Anyone who can start the PC can choose it, and can open a
   terminal with your files from there.
-- This is new. It has been tried in a virtual machine with systemd-boot and a stand-in for macOS. With
-  GRUB, only the menu it writes was checked.
+- macOS has a display on each of your screens, up to four, and its Restart comes back to macOS (with GRUB,
+  to the menu's default). The PC's power button shuts macOS down first.
+- After an update of this repository, run `./mac dualboot` again to update the entry.
+- This is new. With systemd-boot it has started macOS on a real PC. Several screens, Restart and the power
+  button have been tried only with a stand-in for macOS. With GRUB, only the menu it writes was checked.
 
 ## What it needs
 

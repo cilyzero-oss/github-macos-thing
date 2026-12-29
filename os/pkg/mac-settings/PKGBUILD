@@ -9,7 +9,7 @@ pkgrel=1
 pkgdesc="macOS on a PC: starts a Reims OS straight into macOS"
 arch=(any)
 license=('GPL-2.0-or-later OR LGPL-3.0-or-later')
-depends=(reimsos-settings reims-vgpu foot curl networkmanager power-profiles-daemon)
+depends=(reimsos-settings reims-vgpu foot curl jq networkmanager power-profiles-daemon)
 
 package() {
     local here=$startdir

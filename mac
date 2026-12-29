@@ -136,7 +136,7 @@ case ${1:-help} in
     # The download, 25 GB: the PC needs it no more.
     if ((PACKAGED)) && [[ $version == latest ]]; then rm -f "${XDG_DATA_HOME:-$HOME/.local/share}"/reims-ctl/installers/*.ipsw; fi
     reims-ctl set "$NAME" --env "$WHEEL" >/dev/null || true
-    fit; exec reims-ctl start "$NAME" ;;
+    fit; exec reims-ctl start "$NAME" ${MAC_START_ARGS:-} ;;
   start) need; reims-ctl set "$NAME" --env "$WHEEL" >/dev/null || true; fit; exec reims-ctl start "$NAME" "${@:2}" ;;
   stop) need; exec reims-ctl stop "$NAME" "${@:2}" ;;
   open) need; exec reims-ctl-gui ;;

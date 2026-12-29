@@ -8,12 +8,14 @@
 # What it adds, and nothing else:
 #   /usr/local/lib/mac-dualboot/             the session, its sway configuration, and what was set
 #   /etc/systemd/system/macos.target         and mac-session, mac-desktop, mac-performance .service
+#   /etc/polkit-1/rules.d/49-mac-dualboot.rules, so that macOS's Restart comes back to macOS
 #   the entry: loader/entries/macos.conf (systemd-boot), or /etc/grub.d/42_macos (GRUB)
-# It needs sway and foot, and installs them on Arch. Part of macOS on a PC, GPL-2.0-or-later OR
+# It needs sway, foot and jq, and installs them on Arch. Part of macOS on a PC, GPL-2.0-or-later OR
 # LGPL-3.0-or-later.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); REPO=$(cd "$HERE/../.." && pwd)
 LIB=/usr/local/lib/mac-dualboot UNITS=/etc/systemd/system
+POLKIT=/etc/polkit-1/rules.d/49-mac-dualboot.rules
 UNIT_FILES=(macos.target mac-session.service mac-desktop.service mac-performance.service)
 die() { echo "mac dualboot: $*" >&2; exit 1; }
 
@@ -27,6 +29,7 @@ as_root_remove() {
   if [[ -f $LIB/timeout-set ]]; then bootctl set-timeout "" || true; fi
   if [[ -f /etc/grub.d/42_macos ]]; then rm -v /etc/grub.d/42_macos; grub-mkconfig -o /boot/grub/grub.cfg; fi
   local u; for u in "${UNIT_FILES[@]}"; do rm -fv "$UNITS/$u"; done
+  rm -fv $POLKIT
   rm -rfv /usr/local/lib/mac-dualboot
   systemctl daemon-reload
 }
@@ -76,16 +79,16 @@ X
 
 as_root_install() { # USER HOME REPO SWAY-EXTRAS XKB
   local user=$1 home=$2 repo=$3 extras=$4 layout=$5
-  if ! command -v sway >/dev/null || ! command -v foot >/dev/null; then
-    command -v pacman >/dev/null || die "install sway and foot first"
-    pacman -S --needed --noconfirm sway foot
+  if ! command -v sway >/dev/null || ! command -v foot >/dev/null || ! command -v jq >/dev/null; then
+    command -v pacman >/dev/null || die "install sway, foot and jq first"
+    pacman -S --needed --noconfirm sway foot jq
   fi
   install -Dm755 "$repo/os/pkg/mac-settings/mac-session" $LIB/mac-session
   mkdir -p $LIB/bin
   printf '#!/bin/bash\nexec bash %q "$@"\n' "$repo/mac" > $LIB/bin/mac; chmod 755 $LIB/bin/mac
   { echo "# The Mac's session (mac dualboot)."; printf '%s\n' "$extras"
     # The installer's part of the session, without what is only on a system it set up.
-    sed -e '/^bar /d' -e "s|/usr/lib/mac-session/mac-session|$LIB/mac-session|" "$repo/os/pkg/mac-settings/70-mac.conf"; } > $LIB/sway.conf
+    sed -e '/^bar /d' -e '/^output \* bg/d' -e "s|/usr/lib/mac-session/mac-session|$LIB/mac-session|g" "$repo/os/pkg/mac-settings/70-mac.conf"; } > $LIB/sway.conf
   install -m644 "$repo/os/pkg/mac-settings/mac-performance.service" $UNITS/mac-performance.service
   cat > $UNITS/macos.target <<X
 [Unit]
@@ -108,6 +111,7 @@ User=$user
 PAMName=login
 WorkingDirectory=$home
 Environment="PATH=$LIB/bin:$home/.cargo/bin:$repo/bin:/usr/local/bin:/usr/bin" SHELL=/bin/bash
+Environment=MAC_BOOT_ENTRY=$([[ $(bootctl status 2>/dev/null) != *"Current Entry:"* ]] || echo macos.conf)
 Environment=XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway WLR_RENDERER_ALLOW_SOFTWARE=1 SWAY_UNSUPPORTED_GPU=true $layout
 ExecStart=/usr/bin/sway --config $LIB/sway.conf
 TTYPath=/dev/tty1
@@ -127,6 +131,15 @@ Description=The desktop, where the Mac's session can't start
 Type=oneshot
 ExecStart=/usr/bin/systemctl --no-block isolate graphical.target
 X
+  # macOS's Restart picks the macOS entry for the next start, which a session may not do by itself.
+  mkdir -p /etc/polkit-1/rules.d
+  cat > $POLKIT <<X
+// From \`mac dualboot\`: macOS's Restart comes back to macOS.
+polkit.addRule(function (action, subject) {
+  if (action.id == "org.freedesktop.login1.set-reboot-to-boot-loader-entry" && subject.user == "$user" && subject.active) return polkit.Result.YES;
+});
+X
+  chmod 644 $POLKIT
   systemctl daemon-reload
   systemd-analyze verify $UNITS/macos.target $UNITS/mac-session.service 2>&1 | grep -i mac- || true
   if [[ $(bootctl status 2>/dev/null) == *"Current Entry:"* ]]; then entry_systemd_boot
@@ -150,7 +163,7 @@ esac
 yes=0 remove=0
 for a in "$@"; do case $a in --yes) yes=1 ;; --remove) remove=1 ;; *) die "unknown option $a" ;; esac; done
 if ((remove)); then
-  sudo bash "$HERE/dualboot.sh" --root-remove; echo "The macOS entry is gone. sway and foot stay installed; your Mac is untouched."; exit 0
+  sudo bash "$HERE/dualboot.sh" --root-remove; echo "The macOS entry is gone. sway, foot and jq stay installed; your Mac is untouched."; exit 0
 fi
 
 # kscreen-doctor's list as sway's settings: the Mac goes on the main screen, workspace 1.
@@ -159,7 +172,7 @@ screens() {
     /^Output:/ { name = $3 }
     $1 == "priority" && $2 == 1 {
       print "workspace 1 output " name
-      print "assign [app_id=\"^(mac-session|reims-vgpu)$\"] workspace number 1"
+      print "assign [app_id=\"^mac-session$\"] workspace number 1"
       print "exec swaymsg workspace number 1" }
     $1 == "Geometry:" { split($2, at, ","); print "output " name " pos " at[1] " " at[2] }
     { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+:[0-9]+x[0-9]+@[0-9.]+!?\*/) {
@@ -175,10 +188,10 @@ if [[ -z $layout || $layout == '(unset)' ]]; then layout=$(sed -n 's/^LayoutList
 [[ $layout =~ ^[a-z,]+$ ]] && layout=XKB_DEFAULT_LAYOUT=$layout || layout=
 
 echo "This adds \"macOS\" to the menu this PC starts with. It starts your Linux straight into the Mac,"
-echo "full screen, and shutting macOS down turns the PC off. Your usual entry stays, and stays first."
+echo "on all your screens, and shutting macOS down turns the PC off. Your usual entry stays, and stays first."
 echo "The macOS entry asks for no Linux password: anyone who can start this PC can choose it, and open"
 echo "a terminal with your files from there."
-echo "It installs sway and foot if they are missing. Undo it with:  mac dualboot --remove"
+echo "It installs sway, foot and jq if they are missing. Undo it with:  mac dualboot --remove"
 if ((!yes)); then read -rp "Continue? [y/N] " a; [[ $a == [yY]* ]] || exit 1; fi
 sudo bash "$HERE/dualboot.sh" --root-install "$USER" "$HOME" "$REPO" "$extras" "$layout"
 echo; echo "Done. Restart the PC and choose macOS in the menu."

@@ -1,4 +1,7 @@
 #!/bin/bash
+#   mac-session        the session
+#   mac-session off    the PC's power button while macOS runs: macOS shuts down, then the PC
+#
 # What macOS on a PC's session is (/etc/sway/config.d/70-mac.conf): a black full screen that the
 # Mac's own covers. The first time it sets macOS up; from then on it starts it, and turns the PC
 # off once macOS has shut down. A key pressed while the screen is black before macOS starts, which
@@ -7,17 +10,64 @@ set -u
 name=${MAC_VM:-mac}
 data=${XDG_DATA_HOME:-$HOME/.local/share}/reims-ctl
 log=/tmp/mac-start.log
+off=${XDG_RUNTIME_DIR:-/tmp}/mac-off      # the power button was pressed
+ran=${XDG_RUNTIME_DIR:-/tmp}/mac-ran      # macOS was started, and how it ended is still to be acted on
+
+# Ctrl+C and the like, typed while this has the keyboard, must not end it: nothing would be left to
+# turn the PC off after macOS. A program started here has them as usual, but for the Mac's start.
+trap : INT QUIT
 
 have()    { reims-ctl show "$name" >/dev/null 2>&1; }
-running() { reims-ctl list 2>/dev/null | awk -v n="$name" '$1 == n && $2 ~ /^(running|paused|suspending)$/ { f = 1 } END { exit !f }'; }
+is()      { reims-ctl list 2>/dev/null | awk -v n="$name" -v s="^($1)\$" '$1 == n && $2 ~ s { f = 1 } END { exit !f }'; }
+running() { is 'running|paused|suspending'; }
+
+if [[ ${1:-} == off ]]; then
+  running || exec systemctl poweroff
+  : > "$off"; exec reims-ctl stop "$name"
+fi
 online()  { curl -sfI --max-time 10 -o /dev/null https://www.apple.com/; }
 say()     { printf '\n\033[1m%s\033[0m\n' "$*"; }
 # The key pressed for a question, in lower case; empty for Enter.
 ask()     { read -rsn1 -p "$1 " answer || exit 0; answer=${answer,,}; echo; }
 front()   { swaymsg '[app_id="^mac-session$"] focus, fullscreen enable' >/dev/null 2>&1 || true; }
-# Whether macOS itself shut down: 6 is QEMU's ShutdownCause for that (guest-shutdown), in the
-# last request to shut down that its log has.
-shut_down() { [[ $(grep -o 'qemu_system_shutdown_request reason=[0-9]*' "$data/vms/$name/logs/qemu.log" 2>/dev/null | tail -n 1) == *=6 ]]; }
+# Whether macOS shut down or restarted, by the last line on either in QEMU's log; empty where it ended
+# another way. A restart ends QEMU too, as it is started with -no-reboot.
+ended() {
+  grep -oE 'qemu_system_shutdown_request reason=[0-9]+|VM reset asked for: guest-reset' "$data/vms/$name/logs/qemu.log" 2>/dev/null |
+    tail -n 1 | sed 's/.*reason=6$/shutdown/; s/.*guest-reset$/restart/; s/.*reason=.*//'
+}
+# Turns the PC off, or restarts it. This then waits, as the session starts it again where it ends.
+pc()      { systemctl "$@" && { trap '' INT QUIT; exec sleep infinity; }; }
+# macOS's Restart restarts the PC, back into macOS where that is not what the PC starts by itself.
+again()   { [[ -n ${MAC_BOOT_ENTRY:-} ]] && pc reboot --boot-loader-entry="$MAC_BOOT_ENTRY"; pc reboot; }
+
+# The Mac has a display for each of the PC's screens, up to 4, and its window N fills screen N. The
+# first is the one that has workspace 1. The Mac counts its displays as it starts. The number that was
+# set before is put back once it has ended, for the Mac in a window on the desktop (mac dualboot).
+screens() {
+  local out n=0 now
+  while read -r out; do
+    n=$((n + 1))
+    swaymsg "workspace $n output $out" >/dev/null
+    swaymsg "workspace number $n" >/dev/null
+    if ((n > 1)); then
+      swaymsg "assign [app_id=\"^reims-vgpu\$\" title=\"^Reims vGPU .port $((n - 1)).\"] workspace number $n" >/dev/null
+    else
+      swaymsg "assign [app_id=\"^reims-vgpu\$\" title=\"^Reims vGPU(?! .port [1-9])\"] workspace number 1" >/dev/null
+    fi
+  done < <(swaymsg -t get_outputs | jq -r 'map(select(.active)) | sort_by(.current_workspace != "1", .rect.x) | .[:4][] | .name')
+  swaymsg "workspace number 1" >/dev/null
+  ((n)) || return 0
+  now=$(displays)
+  if [[ $now != "$n" ]] && reims-ctl set "$name" --displays "$n" >/dev/null 2>&1; then
+    [[ -e $data/displays-before ]] || echo "$now" > "$data/displays-before"
+  fi
+}
+displays() { reims-ctl show "$name" 2>/dev/null | awk '$1 == "displays" { n = $2 + 0 } END { print n ? n : 1 }'; }
+screens_back() {
+  [[ -e $data/displays-before ]] || return 0
+  if reims-ctl set "$name" --displays "$(cat "$data/displays-before")" >/dev/null 2>&1; then rm -f "$data/displays-before"; fi
+}
 
 menu() {
   while :; do
@@ -27,8 +77,8 @@ menu() {
       w) nmtui connect ;;
       m) reims-ctl-gui >/dev/null 2>&1; clear ;;
       t) bash; clear ;;
-      r) exec systemctl reboot ;;
-      o) exec systemctl poweroff ;;
+      r) pc reboot ;;
+      o) pc poweroff ;;
       *) return ;;
     esac
   done
@@ -41,27 +91,41 @@ while ! have; do
   until online; do
     say "This PC isn't online yet."
     ask "Enter: choose a Wi-Fi network   r: try again   t: terminal   o: turn the PC off  "
-    case $answer in r) ;; t) bash ;; o) exec systemctl poweroff ;; *) nmtui connect ;; esac
+    case $answer in r) ;; t) bash ;; o) pc poweroff ;; *) nmtui connect ;; esac
   done
-  mac new && break
+  MAC_START_ARGS=--extra-args=-no-reboot mac new && break
   say "macOS isn't installed yet. What it said is above. A download picks up where it stopped."
   ask "Enter: try again   t: terminal   o: turn the PC off  "
-  case $answer in t) bash ;; o) exec systemctl poweroff ;; esac
+  case $answer in t) bash ;; o) pc poweroff ;; esac
 done
 
-if ! running; then
+if ! running && [[ ! -e $ran ]]; then
   clear
   if read -rsn1 -t 2; then menu; fi
 fi
 while :; do
   clear
-  if ! running && ! mac start >"$log" 2>&1 && ! running; then
-    front; cat "$log"
-    say "macOS did not start."
-    menu; continue
+  if ! running && [[ ! -e $ran ]]; then
+    rm -f "$off"; screens
+    args=(--extra-args=-no-reboot)
+    if is suspended; then args=(); fi # it comes back as it ran, and takes none
+    if ! (trap '' INT QUIT; exec mac start "${args[@]}") >"$log" 2>&1 && ! running; then
+      screens_back; front; cat "$log"
+      say "macOS did not start."
+      menu; continue
+    fi
+    SECONDS=0
   fi
+  : > "$ran"
   while running; do sleep 2; done
-  if shut_down; then systemctl poweroff && exec sleep infinity; fi
+  rm -f "$ran"
+  screens_back
+  if [[ -e $off ]]; then pc poweroff; fi
+  case $(ended) in
+    shutdown) pc poweroff ;;
+    # So soon after its start it is macOS failing to start: that must not restart the PC over and over.
+    restart) if ((SECONDS < 60)); then sleep 3; continue; fi; again ;;
+  esac
   clear
   say "macOS isn't running."
   menu
