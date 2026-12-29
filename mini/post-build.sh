@@ -21,10 +21,10 @@ install -m644 "$pkg/mac-settings/mac-performance.service" "$target/etc/systemd/s
 mkdir -p "$target/etc/mac-session" "$target/etc/udev/rules.d"
 { echo "# The Mac's session (mini/post-build.sh writes this from os/pkg/mac-settings/70-mac.conf)."
   echo "exec /usr/lib/mac-session/screens"
-  sed -e '/^bar /d' -e 's/foot nmtui connect/foot mac-wifi/' -e 's|/usr/lib/mac-session/mac-session$|/usr/lib/mac-session/start|' \
+  sed -e '/^bar /d' -e 's/foot nmtui connect/foot mac-wifi/' -e 's|/usr/lib/mac-session/mac-session;|/usr/lib/mac-session/start;|' \
     "$pkg/mac-settings/70-mac.conf"
   echo "include ~/.config/mac/*.conf"; } > "$target/etc/mac-session/sway.conf"
-grep -q 'foot mac-wifi' "$target/etc/mac-session/sway.conf" && grep -q 'mac-session/start$' "$target/etc/mac-session/sway.conf"
+grep -q 'foot mac-wifi' "$target/etc/mac-session/sway.conf" && grep -q 'mac-session/start;' "$target/etc/mac-session/sway.conf"
 # The USB rules, from the script that writes them on other systems.
 usb_rule_header='' usb_rule='' usb_hold_rule=''
 source <(grep -E '^usb_(rule_header|rule|hold_rule)=' "$repo/scripts/install-ctl.sh")
@@ -41,3 +41,9 @@ mkdir -p "$target"/{efi,data,home} "$target"/var/lib/{iwd,bluetooth,mac,systemd/
 # Buildroot links parts of /var to memory; the journal is kept.
 [[ ! -L $target/var/log ]] || rm "$target/var/log"; mkdir -p "$target/var/log/journal"
 rm -f "$target/etc/machine-id"; : > "$target/etc/machine-id"
+# The sound's services, in the session's own manager.
+for w in "sockets.target pipewire.socket" "default.target wireplumber.service"; do
+  read -r at unit <<<"$w"; mkdir -p "$target/etc/systemd/user/$at.wants"
+  [[ -f $target/usr/lib/systemd/user/$unit ]] || { echo "post-build.sh: no $unit" >&2; exit 1; }
+  ln -sf "/usr/lib/systemd/user/$unit" "$target/etc/systemd/user/$at.wants/$unit"
+done

@@ -1,0 +1,5 @@
+# The session's account asks for nothing; pam_systemd gives it the screen, the sound and its own manager.
+account  required  pam_permit.so
+session  required  pam_limits.so
+session  required  pam_unix.so
+session  required  pam_systemd.so

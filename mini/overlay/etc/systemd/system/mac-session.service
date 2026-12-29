@@ -8,7 +8,7 @@ OnFailure=mac-rescue.service
 
 [Service]
 User=mac
-PAMName=login
+PAMName=mac-session
 WorkingDirectory=/home/mac
 EnvironmentFile=-/var/lib/mac/session.env
 Environment=XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway WLR_RENDERER_ALLOW_SOFTWARE=1 SHELL=/bin/bash LANG=C.UTF-8

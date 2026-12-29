@@ -58,7 +58,8 @@ echo "Other systems on that disk, and their files, can't be brought back. Other 
 read -rp "To delete it all, type the disk's name again ($disk): " again
 [[ $again == "$disk" ]] || no "Nothing was changed."
 
-# --- From here on it writes.
+# --- From here on it writes, and Ctrl+C doesn't end it halfway.
+trap '' INT QUIT TSTP
 step() { bold "$1"; shift; "$@" >>/tmp/install.log 2>&1 || { tail -n 15 /tmp/install.log; no "That step failed, so macOS is not set up. What it said is above."; }; }
 part() { local p; for p in "/dev/$disk$1" "/dev/${disk}p$1"; do [[ -b $p ]] && echo "$p"; done | head -n 1; }
 partitions() {
