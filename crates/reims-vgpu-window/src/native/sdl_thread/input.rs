@@ -779,6 +779,7 @@ impl Input {
         self.focused = true;
         #[cfg(any(target_os = "windows", test))]
         self.program_keys.clear();
+        self.guest.game.returned();
         let regrab = self.grab.focus_gained();
         Reaction {
             held_changed: regrab || self.holds_keyboard(),
@@ -2298,9 +2299,9 @@ mod tests {
     }
 
     /// The release chord while the pointer drives the guest's mouse leaves the rest of that hide
-    /// to the tablet, as a recorded or shared screen keeps the cursor hidden: with the keyboard
-    /// grabbed again, every move is the tablet's however long the hide, until the guest shows its
-    /// cursor, and the next hide is a game's again. Losing the keyboard instead leaves the hide a
+    /// to the tablet, as a recorded or shared screen keeps the cursor hidden: every move is the
+    /// tablet's however long the hide, until the guest shows its cursor, and the next hide is a
+    /// game's again; so is this one once the person comes back from another window. Losing the keyboard instead leaves the hide a
     /// game's: with the keyboard again, it switches as before
     #[test]
     fn the_release_chord_leaves_the_rest_of_that_hide_to_the_tablet() {
@@ -2321,15 +2322,12 @@ mod tests {
         }
         assert!(!input.holds_keyboard());
         assert_eq!(input.take_hold(), Some(Hold::Unlock((30.0, 10.0))));
-        input.focus_lost();
-        input.focus_gained();
-        assert!(input.holds_keyboard());
         input.take();
         for (n, x) in [(3, 37.5), (20, 50.0), (200, 62.5)] {
             mouse.hide_for(n * SETTLE_NS);
             input.moved(&at((x, 10.0)));
         }
-        assert_eq!(input.take_hold(), None, "the same hide, grabbed again");
+        assert_eq!(input.take_hold(), None, "the same hide");
         assert!(!input.drives_the_guest_s_mouse());
         assert_eq!(
             input.take(),
@@ -2343,6 +2341,24 @@ mod tests {
         mouse.hide_for(SETTLE_NS);
         input.moved(&at((80.0, 10.0)));
         assert_eq!(input.take_hold(), Some(Hold::Raw), "the next hide");
+
+        let mut input = in_game();
+        for usage in [0xE0, 0xE2, 0xE3] {
+            input.key(usage, true, false);
+        }
+        assert_eq!(input.take_hold(), Some(Hold::Unlock((30.0, 10.0))));
+        input.focus_lost();
+        input.focus_gained();
+        assert!(input.holds_keyboard());
+        for (n, x) in [(3, 37.5), (4, 50.0)] {
+            mouse.hide_for(n * SETTLE_NS);
+            input.moved(&at((x, 10.0)));
+        }
+        assert_eq!(
+            input.take_hold(),
+            Some(Hold::Raw),
+            "back from another window"
+        );
 
         let mut input = in_game();
         input.focus_lost();

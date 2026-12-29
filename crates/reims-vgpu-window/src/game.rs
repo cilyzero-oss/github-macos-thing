@@ -35,7 +35,8 @@
 //! where it was held; the release chord, the keyboard lost and the window's end let it go where it
 //! was held ([`Game::end`]). The release chord (Ctrl+Alt+Super, Ctrl+Alt+Win, or ⌃⌥⌘ on macOS,
 //! where it ends the lock alone: `crate::grab`) also leaves the rest of that hide to the tablet,
-//! with the keyboard regained or not, until the guest shows its cursor ([`Game::released`]): the
+//! until the guest shows its cursor or, on Linux and Windows in this fork, the person comes back to
+//! the window from another ([`Game::returned`]; [`Game::released`]): the
 //! way out of a hide that is not a game's, such as the one macOS keeps while the guest's screen is
 //! recorded or shared. The keyboard lost does not, so a player who switches away from a game and
 //! clicks back gets the guest's mouse again. On the desktop, where the guest shows its cursor, the
@@ -88,6 +89,13 @@ pub const TYPED_SETTLE_NS: u64 = 1_000_000_000;
 /// guest does late.
 const LATE_HIDES_NS: u64 = 2_000_000_000;
 
+/// How soon after a game's lock ended, as the guest showed its cursor, a hide is the game's again
+/// whatever keys are held (changed in this fork): a game that shows its cursor for a moment
+/// (0.1 to 0.2 s in one player's log) is played with keys that type held down, and waiting
+/// [`TYPED_SETTLE_NS`] for it leaves the player a second without its mouse. Short, so that typing
+/// in the game's chat, which hides the cursor too, still settles as typing.
+const BACK_IN_GAME_NS: u64 = 500_000_000;
+
 /// The most of the time between two moves that counts as time the pointer moved: a mouse reports
 /// each 8 ms or less while it moves, and a window hears of it once a frame at the least.
 const MOVE_COUNTS_NS: u64 = 50_000_000;
@@ -111,7 +119,7 @@ const UNANSWERED_CODE: &str = "pointer-lock-unanswered";
 
 /// The first locks of a process, each logged as it begins and ends; the later ones are counted
 /// alone, as a game may show and hide its cursor all the time.
-const LOCKS_LOGGED: u64 = 10;
+const LOCKS_LOGGED: u64 = 200;
 
 /// The locks of the process so far, for [`LOCKS_LOGGED`].
 static LOCKS_BEGUN: AtomicU64 = AtomicU64::new(0);
@@ -266,6 +274,9 @@ pub struct Game {
     /// (a later hide). [`Self::end`] leaves it: every show and hide of the guest's reaches [`Self::shown`] (the
     /// window asks at each), so it never outlives its hide.
     released_hide: Option<u64>,
+    /// When the guest last showed its cursor while the pointer drove its mouse
+    /// ([`BACK_IN_GAME_NS`]).
+    shown_at: Option<MonoTime>,
 }
 
 impl Game {
@@ -340,7 +351,11 @@ impl Game {
             return None;
         }
         let Some(moves) = &mut self.moves else {
-            let typed = self.typing.is_some_and(|typing| typing.hid(hidden, now));
+            let back = self.shown_at.is_some_and(|shown| {
+                now.saturating_duration_since(shown)
+                    <= Duration::from_nanos(hidden.saturating_add(BACK_IN_GAME_NS))
+            });
+            let typed = !back && self.typing.is_some_and(|typing| typing.hid(hidden, now));
             let moves = Moves::first(hidden, typed || shaken);
             motion.settle(moves.settle());
             self.moves = Some(moves);
@@ -422,6 +437,7 @@ impl Game {
             return None;
         }
         let held = self.held.take()?.end("the guest shows its cursor");
+        self.shown_at = Some(OsClock::new().now_mono());
         Some(Hold::Unlock(cursor.unwrap_or(held)))
     }
 
@@ -497,6 +513,13 @@ impl Game {
         let hold = self.end_for("the person pressed the release chord")?;
         self.released_hide = motion.and_then(PointerMotion::hidden_for);
         Some(hold)
+    }
+
+    /// The person came back to the window from another (changed in this fork): a hide they had
+    /// pressed the release chord on may be a game's again, so a player who left the game by the
+    /// chord has the guest's mouse as they return, with no menu to open first.
+    pub fn returned(&mut self) {
+        self.released_hide = None;
     }
 
     /// The OS refused to lock the host's pointer: the pointer is the window's again, where it
@@ -1149,5 +1172,41 @@ pub(crate) mod tests {
             Some(Hold::Raw),
             "the keyboard lost leaves the hide a game's"
         );
+    }
+
+    /// A game that shows its cursor for a moment as the person holds a key that types has the
+    /// pointer back after the short settle; a hide that typing began later, as in the game's chat,
+    /// settles as typing's
+    #[test]
+    fn a_game_s_cursor_shown_for_a_moment_costs_no_second() {
+        const MS: u64 = 1_000_000;
+        for (hid, driven) in [(200, true), (400, true), (600, false), (1500, false)] {
+            let mouse = Mouse::default();
+            let mut game = Game::new();
+            assert_eq!(begun(&mut game, &mouse, (3.0, 4.0)), Some(Hold::Raw));
+            mouse.show();
+            assert!(game.shown(&mouse, None).is_some());
+            let shown = KEY;
+            game.shown_at = Some(MonoTime::from_nanos(shown));
+            game.typed(MonoTime::from_nanos(shown + (hid - 100) * MS));
+            let moves = moves_of_a_hide(&mut game, &mouse, shown + hid * MS, 0, 200);
+            assert_eq!(moves.is_some(), driven, "hidden {hid} ms after the show");
+        }
+    }
+
+    /// The person back at the window: a hide they pressed the release chord on is a game's again
+    #[test]
+    fn coming_back_to_the_window_takes_a_released_hide_back() {
+        let mouse = Mouse::default();
+        let mut game = Game::new();
+        assert_eq!(begun(&mut game, &mouse, (3.0, 4.0)), Some(Hold::Raw));
+        mouse.hide_for(2 * SETTLE_NS);
+        assert!(game.released(Some(&mouse)).is_some());
+        mouse.hide_for(3 * SETTLE_NS);
+        assert_eq!(game.begin(&mouse, (5.0, 5.0)), None);
+        game.returned();
+        assert_eq!(game.begin(&mouse, (5.0, 5.0)), None, "the first move");
+        mouse.hide_for(4 * SETTLE_NS);
+        assert_eq!(game.begin(&mouse, (6.0, 5.0)), Some(Hold::Raw));
     }
 }

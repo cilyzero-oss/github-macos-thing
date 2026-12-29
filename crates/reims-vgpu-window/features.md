@@ -1649,7 +1649,9 @@ runtime's own device. The switches above apply, and `resolution=` too.
   it; a button comes up by the route it went down by; the release chord
   (Ctrl+Alt+Super), losing the keyboard and closing let it go where it was held,
   and the release chord keeps the absolute pointer until the guest next shows
-  its cursor (Pointer). A guest that takes nothing for 5 s has the pointer let
+  its cursor (Pointer) or, in this fork, the person comes back to the window
+  from another. A hide within half a second of the game showing its cursor is
+  the game's again after 50 ms, whatever keys are held. A guest that takes nothing for 5 s has the pointer let
   go too (Pointer). The title names the chord while the lock holds. Gone
   past a shared edge when the guest hides its cursor, the pointer drives the
   guest's mouse from there. Where the compositor refuses the lock, the pointer
