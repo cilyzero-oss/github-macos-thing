@@ -19,10 +19,13 @@ cd ~/macos-on-pc
 The [releases page](https://github.com/cilyzero-oss/github-macos-thing/releases) has the files, their
 source and what your system needs. GitHub builds them from this repository:
 [downloads.yml](workflows/downloads.yml), started by hand under Actions, "Ready-made downloads".
+While that page has no release yet, the command above finds nothing: compile it yourself instead.
 
 ## Or compile it yourself
 
 ```sh
+git clone --filter=blob:none https://github.com/cilyzero-oss/github-macos-thing ~/macos-on-pc
+cd ~/macos-on-pc
 ./mac check     # can this PC run it? changes nothing
 ./mac setup     # builds and installs everything
 ./mac new       # downloads the newest macOS from Apple and installs it
