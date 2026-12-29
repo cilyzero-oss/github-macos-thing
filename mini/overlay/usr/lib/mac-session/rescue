@@ -1,0 +1,5 @@
+#!/bin/bash
+printf '\033c\n  The screen could not start, so macOS was not started. Its last words:\n\n'
+journalctl -b -u mac-session --no-pager -o cat | tail -n 15
+printf '\n  This is a command line. "reboot" restarts the PC.\n\n'
+exec bash -l

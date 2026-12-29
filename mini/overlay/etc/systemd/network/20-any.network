@@ -1,0 +1,9 @@
+[Match]
+Type=ether wlan
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+DHCP=yes
+IPv6PrivacyExtensions=yes

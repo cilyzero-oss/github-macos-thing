@@ -1,0 +1,29 @@
+[Unit]
+Description=The Mac, on the whole screen
+After=systemd-user-sessions.service systemd-logind.service dbus.service
+Conflicts=getty@tty1.service
+StartLimitIntervalSec=60
+StartLimitBurst=4
+OnFailure=mac-rescue.service
+
+[Service]
+User=mac
+PAMName=login
+WorkingDirectory=/home/mac
+EnvironmentFile=-/var/lib/mac/session.env
+Environment=XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway WLR_RENDERER_ALLOW_SOFTWARE=1 SHELL=/bin/bash LANG=C.UTF-8
+ExecStart=/usr/lib/mac-session/screen
+Restart=on-failure
+RestartSec=1
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+
+[Install]
+WantedBy=multi-user.target

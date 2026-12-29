@@ -1,0 +1,14 @@
+#!/bin/bash
+# Waits for the graphics card, whose driver can load after this starts, and starts the screen on it.
+driver() { basename "$(readlink -f "$1/device/driver")" 2>/dev/null; }
+for ((i = 0; i < 100; i++)); do
+  for c in /sys/class/drm/card*; do
+    [[ $c =~ card[0-9]+$ && $(driver "$c") != simple-framebuffer ]] && break 2
+  done
+  sleep 0.1
+done
+udevadm settle -t 5
+renders=
+for r in /sys/class/drm/renderD*; do case $(driver "$r") in amdgpu | i915 | xe) renders=1 ;; esac; done
+[[ $renders ]] || export WLR_RENDERER=pixman
+exec sway --config /etc/mac-session/sway.conf

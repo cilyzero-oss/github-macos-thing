@@ -1,0 +1,4 @@
+#!/bin/bash
+# What the first window runs: the installer on the stick, the Mac on an installed PC.
+[[ ! -e /etc/mini-install ]] || exec sudo mac-install
+exec /usr/lib/mac-session/mac-session

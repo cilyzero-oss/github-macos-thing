@@ -1,0 +1,9 @@
+#!/bin/bash
+# Each screen at its own size and its highest refresh rate, where sway takes the rate that the
+# screen names first, often 60 Hz. ~/.config/mac/screens.conf, sway's settings, wins over this.
+[[ ! -e ~/.config/mac/screens.conf ]] || exit 0
+swaymsg -rt get_outputs | jq -r '.[] | select(.active and (.modes | length > 0)) | .modes[0] as $own
+  | (.modes | map(select(.width == $own.width and .height == $own.height)) | max_by(.refresh)) as $best
+  | "\(.name) \($best.width) \($best.height) \($best.refresh)"' | while read -r name w h mhz; do
+  swaymsg "output $name mode ${w}x$h@$((mhz / 1000)).$(printf %03d $((mhz % 1000)))Hz" >/dev/null
+done

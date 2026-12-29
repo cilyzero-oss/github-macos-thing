@@ -1,0 +1,1 @@
+mac 1000 mac 1000 * /home/mac /bin/bash kvm,video,render,input,audio,wheel The Mac session

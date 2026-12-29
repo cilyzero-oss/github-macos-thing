@@ -1,0 +1,76 @@
+#!/bin/sh
+# The first stage: finds the partition this start came from, puts the system together and hands over.
+#
+#   mini.version=V     the system is mini/V/system.sqfs on that partition (post-image.sh)
+#   mini.data=UUID     where the Mac and the settings are kept; the installer writes it
+#   mini.install       this is the stick: nothing is kept, and the installer opens
+#
+# The system's file is read-only, and what is written over it is in memory and gone at the next
+# start, but for /home and the few settings below, which are on the data partition.
+export PATH=/usr/bin:/usr/sbin
+mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev
+version= data= install=
+for w in $(cat /proc/cmdline); do
+  case $w in mini.version=*) version=${w#*=} ;; mini.data=*) data=${w#*=} ;; mini.install) install=1 ;; esac
+done
+
+fail() {
+  echo; echo "macOS on a PC can't start: $*"; echo
+  while :; do
+    echo "Press Enter to restart the PC, or s and Enter for a command line."
+    read -r a </dev/console || sleep 5
+    if [ "$a" = s ]; then setsid cttyhack sh; else reboot -f; fi
+  done
+}
+
+# The partition: a stick can take some seconds to appear. Its system has to be the stick's where this
+# is a stick, and an installed one where not, as both can be of one version and in the PC at once.
+found() {
+  for p in $(awk 'NR > 2 && $4 !~ /^(loop|ram|zram)/ { print $4 }' /proc/partitions); do
+    mount -t vfat -o ro "/dev/$p" /efi 2>/dev/null || continue
+    if [ -f "/efi/mini/$version/system.sqfs" ]; then
+      if [ -n "$install" ] && [ -f /efi/mini/installer ]; then return 0; fi
+      if [ -z "$install" ] && [ "$(cat /efi/mini/data 2>/dev/null)" = "$data" ]; then return 0; fi
+    fi
+    umount /efi
+  done
+  return 1
+}
+[ -n "$version" ] || fail "its boot entry names no version."
+[ -n "$install$data" ] || fail "its boot entry names no data partition."
+n=0; until found; do n=$((n + 1)); [ $n -lt 150 ] || fail "its files (version $version) weren't found on any disk."; sleep 0.2; done
+[ -n "$install" ] || mount -o remount,rw /efi
+
+mount -t squashfs -o ro,loop "/efi/mini/$version/system.sqfs" /lower || fail "its system file can't be read."
+mount -t tmpfs -o mode=755 tmpfs /over; mkdir /over/up /over/work
+mount -t overlay -o lowerdir=/lower,upperdir=/over/up,workdir=/over/work system /root || fail "the system can't be put together."
+
+if [ -n "$install" ]; then
+  : > /root/etc/mini-install
+else
+  n=0; until dev=$(findfs "UUID=$data" 2>/dev/null) && [ -n "$dev" ]; do
+    n=$((n + 1)); [ $n -lt 150 ] || fail "the partition that holds your Mac ($data) isn't there. Is its disk connected?"; sleep 0.2
+  done
+  # 1 is "repaired". More than that needs a person, and the partition stays unmounted.
+  e2fsck -p "$dev" >/e2fsck.log 2>&1; [ $? -lt 4 ] || { cat /e2fsck.log; fail "the partition that holds your Mac ($dev) needs a repair: e2fsck $dev"; }
+  mount -t ext4 -o noatime "$dev" /root/data || fail "the partition that holds your Mac ($dev) can't be mounted."
+  # What stays from one start to the next.
+  while read -r kept at; do
+    mkdir -p "/root/data/$kept" "/root/$at"
+    mount -o bind "/root/data/$kept" "/root/$at"
+  done <<'K'
+home home
+state/iwd var/lib/iwd
+state/bluetooth var/lib/bluetooth
+state/timesync var/lib/systemd/timesync
+state/mac var/lib/mac
+log var/log/journal
+K
+  id=/root/data/state/machine-id
+  [ -s $id ] || tr -d - </proc/sys/kernel/random/uuid >$id
+  cat $id >/root/etc/machine-id
+fi
+mount -o move /efi /root/efi
+umount /proc /sys; mount -o move /dev /root/dev
+exec switch_root /root /usr/lib/systemd/systemd
+echo "switch_root failed"; exec sh

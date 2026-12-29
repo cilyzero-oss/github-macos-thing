@@ -1,0 +1,50 @@
+#!/bin/bash
+# Updates the Linux under the Mac, reims-ctl and its QEMU with it: they are one file. The Mac and its
+# files are not touched. The version that runs now stays beside the new one: if the new one fails
+# to start three times, the PC goes back to it by itself.
+#
+#   mac-update                  the newest of this repository's releases
+#   mac-update FILE | URL       that file (macos-pc-mini-VERSION.tar)
+#   mac-update --entry V UUID   prints the boot entry of version V, for the installer
+set -euo pipefail
+RELEASES=https://github.com/cilyzero-oss/github-macos-thing/releases
+die() { echo "mac-update: $*" >&2; exit 1; }
+VALID='^[0-9]{8}\.[0-9]{4}$'
+
+entry() {
+  printf 'title macOS\nsort-key macos\nversion %s\nlinux /mini/%s/linux\ninitrd /mini/%s/initrd\n' "$1" "$1" "$1"
+  printf 'options mini.version=%s mini.data=%s %s\n' "$1" "$2" "$(cat /usr/lib/mac-session/cmdline)"
+}
+if [[ ${1:-} == --entry ]]; then entry "$2" "$3"; exit 0; fi
+
+[[ $EUID == 0 ]] || exec sudo "$0" "$@"
+[[ ! -e /etc/mini-install ]] || die "this is the installer's stick, which doesn't update"
+now=$(cat /usr/lib/mac-session/version) data=$(cat /efi/mini/data) from=${1:-}
+work=/data/update; rm -rf $work; mkdir -p $work; trap 'rm -rf $work' EXIT
+if [[ -z $from ]]; then
+  curl -fsSL "$RELEASES/latest/download/mini-latest.txt" -o $work/latest || die "no update found at $RELEASES"
+  read -r new sum <$work/latest
+  [[ $new =~ $VALID && $sum =~ ^[0-9a-f]{64}$ ]] || die "the release's version can't be read"
+  [[ $new > $now ]] || { echo "Up to date ($now)."; exit 0; }
+  echo "Downloading $new (this is $now)..."
+  curl -fL "$RELEASES/latest/download/macos-pc-mini-$new.tar" -o $work/new.tar
+  echo "$sum  $work/new.tar" | sha256sum -c --quiet || die "the download is damaged; nothing was changed"
+  from=$work/new.tar
+elif [[ $from == https://* ]]; then curl -fL "$from" -o $work/new.tar; from=$work/new.tar
+fi
+[[ -f $from ]] || die "there is no file $from"
+new=$(tar -tf "$from" | sed -n 's|^\([^/]*\)/system\.sqfs$|\1|p')
+[[ $new =~ $VALID ]] || die "$from isn't an update of this system"
+[[ $new != "$now" ]] || { echo "This is $now already."; exit 0; }
+
+# Room for it: every version goes but the one that runs.
+for old in /efi/mini/[0-9]*; do
+  v=${old##*/}; [[ $v != "$now" ]] || continue
+  rm -rf "$old" /efi/loader/entries/macos-"$v".conf /efi/loader/entries/macos-"$v"+*.conf
+done
+tar -xf "$from" --no-same-owner -C /efi/mini "$new/linux" "$new/initrd" "$new/system.sqfs" "$new/SHA256SUMS" ||
+  { rm -rf "/efi/mini/$new"; die "it could not be written to the boot partition; nothing was changed"; }
+(cd "/efi/mini/$new" && sync && sha256sum -c --quiet SHA256SUMS) || { rm -rf "/efi/mini/$new"; die "the update is damaged; nothing was changed"; }
+# systemd-boot counts its starts by the name: +3 is three tries.
+entry "$new" "$data" >/efi/loader/entries/.new; mv /efi/loader/entries/.new "/efi/loader/entries/macos-$new+3.conf"; sync
+echo "Updated to $new. The PC uses it from its next start."

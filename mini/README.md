@@ -1,0 +1,43 @@
+# The mini Linux
+
+A Linux of its own that does one thing: start a PC straight into macOS. It is no distribution's.
+[Buildroot](https://buildroot.org) compiles it from source, from the C library up: Linux 7.3, Mesa's
+AMD driver, a small screen manager, sound, network and Wi-Fi. The one part taken ready-made is this
+repository's own release: `reims-ctl` and its QEMU.
+
+The whole system is four files on the boot partition, and it can't wear out: the system's file is only
+ever read, and what is written elsewhere is gone at the next start. The Mac, Wi-Fi passwords and logs
+are on a second partition.
+
+**State: new.** It is installed, started and updated in a virtual machine by [check.py](check.py) at
+each build. It has not run on a real PC, and macOS has not run on it. AMD graphics cards only, so far.
+
+## Build it
+
+    mini/build.sh
+
+It needs 25 GB of disk and an hour or two the first time, and can't run as root. The results are in
+`build/mini/output/images`: `macos-pc-mini-VERSION.img` for a USB stick, and `macos-pc-mini-VERSION.tar`,
+the update. GitHub builds the same in the [Mini Linux](../.github/workflows/mini.yml) workflow.
+
+    mini/check.py build/mini/output/images /tmp/check     # installs and starts it in QEMU
+
+## Use it
+
+Write the image to a stick, turn Secure Boot off and SVM on, and start the PC from the stick. It asks
+which disk to use and **deletes everything on that disk**, after asking again.
+
+- `sudo mac-update` in its terminal gets a newer version (`mac-update FILE` takes one from a file). The
+  old one stays; if the new one fails to start three times, the PC goes back to it.
+- While macOS runs: Ctrl+Alt+Win, then Win+W for Wi-Fi or Win+Enter for a terminal.
+- `~/.config/mac/screens.conf` holds [sway](https://swaywm.org)'s `output` settings, for more than one screen.
+
+## What is where
+
+| File | What it is |
+|---|---|
+| `configs/macos_pc_defconfig` | the list of what is compiled |
+| `linux.config` | the kernel's options, on top of its defaults |
+| `initrd/init` | the first stage: finds the partitions and puts the system together |
+| `overlay/` | the files added as they are: the session, the installer, the updater, Wi-Fi |
+| `post-build.sh`, `post-image.sh` | add this repository's programs, and pack the files |

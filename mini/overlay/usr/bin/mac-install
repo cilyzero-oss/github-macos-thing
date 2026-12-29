@@ -1,0 +1,102 @@
+#!/bin/bash
+# The stick's installer: puts this system on one disk, which it erases, after it has named the disk
+# and what is on it and the person has typed the disk's name. It writes to no other disk; in the
+# PC's firmware it adds one boot entry, and puts it first.
+set -u
+DISK_MIN=${DISK_MIN_GB:-100} SRC=/efi/mini ESP_MIB=3072
+bold() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+quit() {
+  echo; read -rsn1 -p "Enter: begin again   t: command line   o: turn the PC off " a || a=o; echo
+  case ${a,,} in t) bash; exec "$0" ;; o) systemctl poweroff; sleep infinity ;; *) exec "$0" ;; esac
+}
+no() { bold "$*"; quit; }
+[[ $EUID == 0 ]] || { echo "mac-install: run it as root" >&2; exit 1; }
+[[ -e /etc/mini-install && -f $SRC/installer ]] || { echo "mac-install: this isn't the installer's stick" >&2; exit 1; }
+
+clear; bold "macOS on a PC: setup"
+echo "This gives one whole disk of this PC to macOS, with a small Linux underneath."
+
+# --- Can this PC run it? Asked before anything is erased.
+bad=()
+ram=$(awk '/MemTotal/{print int($2/1048576+.5)}' /proc/meminfo)
+((ram >= 12)) || bad+=("It has $ram GB of memory; macOS needs 16 GB, or 12 to try it.")
+[[ -e /dev/kvm ]] || bad+=("Virtualization is off, or missing: turn on SVM or VT-x in the PC's firmware settings.")
+grep -qw avx2 /proc/cpuinfo || bad+=("Its processor lacks AVX2.")
+grep -qs amdgpu <(for c in /sys/class/drm/card*/device/driver; do readlink "$c"; done) ||
+  bad+=("It has no AMD graphics card that this system can use. Other cards aren't supported yet.")
+[[ -d /sys/firmware/efi ]] || bad+=("It was started in the old BIOS way: choose the stick's UEFI entry in the PC's boot menu.")
+if ((${#bad[@]})); then
+  bold "macOS would not run on this PC:"; printf '  - %s\n' "${bad[@]}"; echo
+  read -rp "Type  anyway  to go on, or press Enter to stop: " a; [[ $a == anyway ]] || quit
+fi
+
+# --- The disk. The stick's own is not offered.
+stick=$(lsblk -no PKNAME "$(findmnt -no SOURCE /efi)" | head -n 1)
+[[ -n $stick ]] || no "The installer can't tell which disk is its own stick, so it stops here."
+mapfile -t disks < <(lsblk -dbnro NAME,TYPE,RO,SIZE | awk -v own="$stick" -v min="$DISK_MIN" \
+  '$2 == "disk" && $3 == 0 && $1 != own && $1 !~ /^(loop|zram|ram|sr|fd)/ && $4 >= min * 1e9 { print $1 }')
+((${#disks[@]})) || no "This PC has no other disk of $DISK_MIN GB or more."
+bold "Its disks:"
+for d in "${disks[@]}"; do
+  echo; printf '  \033[1m%s\033[0m   %s   %s\n' "$d" "$(lsblk -dno SIZE "/dev/$d" | tr -d ' ')" "$(lsblk -dno MODEL "/dev/$d")"
+  parts=$(lsblk -nro NAME,SIZE,FSTYPE,LABEL "/dev/$d" | sed 1d)
+  if [[ $parts ]]; then sed 's/\\x20/ /g; s/^/        has  /' <<<"$parts"; else echo "        is empty"; fi
+done
+echo; read -rp "Which disk should macOS get? Its name, or Enter to stop: " disk
+[[ $disk ]] || quit
+[[ " ${disks[*]} " == *" $disk "* ]] || no "There is no disk \"$disk\" in that list. Nothing was changed."
+[[ -z $(lsblk -nro MOUNTPOINTS "/dev/$disk" | tr -d '[:space:]') ]] || no "That disk is in use. Nothing was changed."
+
+keys=
+until [[ $keys =~ ^[a-z]{2,3}$ ]] && [[ -f /usr/share/X11/xkb/symbols/$keys ]]; do
+  [[ -z $keys ]] || echo "There is no layout \"$keys\"."
+  read -rp "Your keyboard's layout, for Wi-Fi passwords (us, hu, de, gb...) [us]: " keys; keys=${keys:-us}
+done
+
+bold "EVERYTHING on $disk ($(lsblk -dno SIZE "/dev/$disk" | tr -d ' ') $(lsblk -dno MODEL "/dev/$disk")) will be deleted."
+echo "Other systems on that disk, and their files, can't be brought back. Other disks stay as they are."
+read -rp "To delete it all, type the disk's name again ($disk): " again
+[[ $again == "$disk" ]] || no "Nothing was changed."
+
+# --- From here on it writes.
+step() { bold "$1"; shift; "$@" >>/tmp/install.log 2>&1 || { tail -n 15 /tmp/install.log; no "That step failed, so macOS is not set up. What it said is above."; }; }
+part() { local p; for p in "/dev/$disk$1" "/dev/${disk}p$1"; do [[ -b $p ]] && echo "$p"; done | head -n 1; }
+partitions() {
+  wipefs -a "/dev/$disk" &&
+  sfdisk --wipe always --wipe-partitions always "/dev/$disk" <<<"label: gpt
+size=${ESP_MIB}MiB, type=U, name=macos-boot
+type=L, name=macos-data" && udevadm settle && [[ -n $(part 1) && -n $(part 2) ]]
+}
+formats() { mkfs.fat -F 32 -n MACBOOT "$(part 1)" && mkfs.ext4 -F -q -m 1 -L mac-data -O ^metadata_csum_seed "$(part 2)"; }
+copy() {
+  local version uuid at=/run/mac-install
+  version=$(cat $SRC/installer); uuid=$(blkid -s UUID -o value "$(part 2)")
+  [[ $version && $uuid ]] || return 1
+  mkdir -p $at/{efi,data} && mount "$(part 1)" $at/efi && mount "$(part 2)" $at/data || return 1
+  mkdir -p "$at/efi/mini/$version" $at/efi/loader/entries $at/efi/EFI/BOOT $at/data/state/mac || return 1
+  cp $SRC/"$version"/* "$at/efi/mini/$version/" || return 1
+  (cd "$at/efi/mini/$version" && sha256sum -c SHA256SUMS) || return 1
+  cp /efi/EFI/BOOT/BOOTX64.EFI $at/efi/EFI/BOOT/ || return 1
+  echo "$uuid" >$at/efi/mini/data
+  echo 'timeout 0' >$at/efi/loader/loader.conf
+  mac-update --entry "$version" "$uuid" >"$at/efi/loader/entries/macos-$version.conf" || return 1
+  echo "XKB_DEFAULT_LAYOUT=$keys" >$at/data/state/mac/session.env
+  sync; umount $at/efi $at/data
+}
+# Firmware that takes no entry still starts EFI/BOOT/BOOTX64.EFI, so this one may fail.
+firmware() {
+  local n
+  [[ -d /sys/firmware/efi/efivars ]] || return 0
+  mountpoint -q /sys/firmware/efi/efivars || mount -t efivarfs efivarfs /sys/firmware/efi/efivars
+  for n in $(efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\*\{0,1\} macOS on a PC\b.*/\1/p'); do efibootmgr -q -b "$n" -B; done
+  efibootmgr -q -c -d "/dev/$disk" -p 1 -L "macOS on a PC" -l '\EFI\BOOT\BOOTX64.EFI' || echo "no boot entry was added"
+  return 0
+}
+step "Making the partitions..." partitions
+step "Formatting them..." formats
+step "Copying the system..." copy
+step "Adding it to the PC's boot menu..." firmware
+: > /run/mac-install.done
+bold "Done. Take the stick out, then press Enter to restart the PC."
+echo "It then downloads macOS from Apple and installs it."
+read -r _; systemctl reboot; sleep infinity

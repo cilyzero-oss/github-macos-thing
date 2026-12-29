@@ -1,0 +1,8 @@
+[Unit]
+Description=A command line, where the screen can't start
+[Service]
+ExecStart=/usr/lib/mac-session/rescue
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
