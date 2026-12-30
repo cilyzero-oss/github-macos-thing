@@ -414,7 +414,8 @@ def again(image=shared, name="again", choice="4"):
     """The stick updates what beside or folder left: the version from before stays, and so do the files."""
     old = "20200101.0000"
     open_shell(image)
-    vm = VM(name + "-before", image); check("it starts", vm.up()); vm.sh("su mac -c 'echo kept > ~/kept'")
+    vm = VM(name + "-before", image); check("it starts", vm.up()); vm.until("test -d /home/mac", 30)
+    check("a file is written", vm.sh("su mac -c 'echo kept > ~/kept' && sync && grep kept /home/mac/kept")[1] == 0)
     vm.sh(f"for d in /efi/mini /data/system; do test ! -d $d/{version} || mv $d/{version} $d/{old}; done; cd /efi/loader/entries; sed 's/{version}/{old}/g' macos-{version}.conf > macos-{old}.conf; rm macos-{version}.conf; sync"); vm.off()
     vm = installer(name, image); before = vm.sh("sfdisk -d /dev/vda")[0]
     answer(vm, "anyway"); vm.shot(name + "-2-how"); answer(vm, choice); finish(vm, firmware=False)
