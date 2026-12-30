@@ -333,14 +333,21 @@ def menu():
     end = time.time() + 90 * slow
     while b"Arch Linux" not in vm.buf and time.time() < end:
         time.sleep(0.1)
-    # The firmware can miss a key: the menu's own highlight says where it is.
-    while time.time() < end:
-        chosen = (re.findall(rb"\x1b\[47m *([A-Z][A-Za-z ]+)|\x1b\[47m *(macOS)", vm.buf) or [(b"", b"macOS")])[-1]
-        chosen = (chosen[0] or chosen[1]).strip()
-        if chosen == b"Arch Linux":
-            break
-        vm.cmd("send-key", keys=[{"type": "qcode", "data": "down" if chosen == b"macOS" else "up"}]); time.sleep(1)
-    vm.shot("beside-4-menu"); vm.type("\n")
+    # Not every firmware for virtual machines has a driver for the keyboard, so the keys go by the serial
+    # console, or else by the keyboard; the menu's own highlight says whether they arrived.
+    way = 0
+    def press(key):
+        if way % 2:
+            vm.cmd("send-key", keys=[{"type": "qcode", "data": key}])
+        else:
+            vm.ser.sendall({"down": b"\x1b[B", "up": b"\x1b[A", "ret": b"\r"}[key])
+    def chosen():
+        return (re.findall(rb"\x1b\[47m *(macOS|Arch Linux|Reboot)", vm.buf) or [b"macOS"])[-1]
+    while (at := chosen()) != b"Arch Linux" and time.time() < end:
+        press("down" if at == b"macOS" else "up"); time.sleep(1)
+        if chosen() == at:
+            way += 1
+    vm.shot("beside-4-menu"); press("ret")
     while b"~ # " not in vm.buf and time.time() < end:
         time.sleep(0.1)
     ok = "other.system" in vm.sh("mount -t proc p /proc; cat /proc/cmdline")[0]
