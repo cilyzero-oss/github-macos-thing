@@ -426,7 +426,8 @@ def menu(image=shared, name="shared"):
         time.sleep(0.1)
     ok = "other.system" in vm.sh("mount -t proc p /proc; cat /proc/cmdline")[0]
     check("the menu starts the other system", ok, "" if ok else re.sub(r"[^\n -~]|\x1b\[[0-9;]*[a-zA-Z]", "", vm.buf[-1500:].decode(errors="replace")))
-    told = vm.sh("mount -t sysfs s /sys; mount -t efivarfs e /sys/firmware/efi/efivars; cat /sys/firmware/efi/efivars/LoaderDevicePartUUID-* | tr -cd 'A-F0-9a-f-'")[0]
+    # The kernel's own messages come out on this console too, and would land in the middle of the answer.
+    told = vm.sh("mount -t sysfs s /sys; echo 1 > /proc/sys/kernel/printk; mount -t efivarfs e /sys/firmware/efi/efivars; cat /sys/firmware/efi/efivars/LoaderDevicePartUUID-* | tr -cd 'A-F0-9a-f-'")[0]
     check("which is told of its own boot partition", boot.lower() in told.lower() and boot != "", f"{told[-36:]} for {boot}")
     vm.p.kill(); vm.p.wait()
 
