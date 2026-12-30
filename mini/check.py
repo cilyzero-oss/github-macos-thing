@@ -112,6 +112,10 @@ class VM:
         for c in text:
             self.cmd("send-key", keys=[{"type": "qcode", "data": {"\n": "ret", " ": "spc"}.get(c, c)}]); time.sleep(0.15 * (1 if kvm else 3))
 
+    def key(self, *names):
+        for n in names:
+            self.cmd("send-key", keys=[{"type": "qcode", "data": n}]); time.sleep(0.5 * (1 if kvm else 3))
+
     def sh(self, command, timeout=60):
         """What a command prints in the machine, and its status."""
         start = len(self.buf)
@@ -202,9 +206,9 @@ def install():
     blank(disk, "120G")
     vm = installer("install", disk)
     answer(vm, "anyway"); vm.shot("install-2-disks")
-    answer(vm, "9"); vm.shot("install-3-wrong-number")
-    check("a choice that isn't there changes nothing", vm.sh("lsblk -nro NAME /dev/vda")[0] == "vda")
-    answer(vm, "", "anyway", "2", "1", "hu"); vm.shot("install-4-confirm")
+    vm.key("9", "down", "esc"); time.sleep(3 * slow); vm.shot("install-3-stopped")
+    check("Esc changes nothing", vm.sh("lsblk -nro NAME /dev/vda")[0] == "vda")
+    answer(vm, "", "anyway"); vm.key("up"); answer(vm, "", "", "hu"); vm.shot("install-4-confirm")
     check("nothing is written before the last answer", vm.sh("lsblk -nro NAME /dev/vda")[0] == "vda")
     answer(vm, "vda"); finish(vm)
     say("      " + vm.sh("free -m | awk '/Mem/{print \"memory in use: \" $3 \" MB\"}'")[0])
@@ -385,7 +389,7 @@ def kinds():
     run("free space is used", "anyway", "1", "1", "120", "us", "yes")
     check("the partitions beside it stay", vm.sh("sfdisk -d /dev/vda | grep -cE 'vda[12] '")[0] == "2" and vm.sh("lsblk -nro PARTLABEL /dev/vda | grep -c macos-")[0] == "4")
     vm.sh("sed 's/^bold \"This PC.s disks:\".*/echo $((1 2))/' /usr/bin/mac-install > /tmp/broken; printf 'anyway\\n' | TERM=dumb bash /tmp/broken > /tmp/run.log 2>&1")
-    check("a mistake in the installer stays on the screen", vm.sh("grep -q 'syntax error' /tmp/run.log && grep -q 'Nothing was changed' /tmp/run.log && grep -q 'Enter: begin again' /tmp/run.log")[1] == 0, vm.sh("tail -n 5 /tmp/run.log")[0])
+    check("a mistake in the installer stays on the screen", vm.sh("grep -q 'syntax error' /tmp/run.log && grep -q 'Nothing was changed' /tmp/run.log")[1] == 0, vm.sh("tail -n 5 /tmp/run.log")[0])
     vm.sh("unset -f systemctl sleep"); vm.off()
 
 

@@ -31,6 +31,9 @@ usb_rule_header='' usb_rule='' usb_hold_rule=''
 source <(grep -E '^usb_(rule_header|rule|hold_rule)=' "$repo/scripts/install-ctl.sh")
 printf '%s\n' "${usb_rule_header:?}" "${usb_rule:?}" "${usb_hold_rule:?}" > "$target/etc/udev/rules.d/70-reims-ctl-usb.rules"
 
+mkdir -p "$target/usr/share/fonts/vga"
+python3 "$repo/mini/vga-font.py" "$BUILD_DIR"/linux-[0-9]*/lib/fonts/font_8x16.c "$target/usr/share/fonts/vga/vga.bdf"
+
 echo "$MINI_VERSION" > "$lib/version"
 echo "quiet loglevel=3 systemd.show_status=0 vt.global_cursor_default=0 panic=10" > "$lib/cmdline"
 printf 'NAME="macOS on a PC"\nPRETTY_NAME="macOS on a PC (mini) %s"\nID=macos-pc-mini\nVERSION_ID=%s\nHOME_URL="https://github.com/cilyzero-oss/github-macos-thing"\n' \

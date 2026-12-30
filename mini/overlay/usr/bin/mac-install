@@ -5,29 +5,125 @@
 # it first; the menu behind it starts the other systems too.
 set -u
 MIN=${MIN_GB:-100} SRC=/efi/mini ESP_MIB=3072 GB=1000000000 MIB=1048576
-bold() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+export LC_ALL=C.UTF-8
+
+# --- The screen: the PC's old text mode, a box on blue with menus for the arrow keys. Where this has no
+# terminal of its own (TERM=dumb), it is lines of text, and the answers are lines too.
+tui=; [[ ! -t 0 || ! -t 1 || $TERM == dumb ]] || tui=1
+errors=/tmp/mac-install.err body=() page="macOS on a PC" tone=47
+[[ ! $tui ]] || { exec 3>&2 2>>$errors; trap 'printf "\e[0m\e[?25h"' EXIT; }
+say() { if [[ $tui ]]; then body+=("$@"); else printf '%s\n' "$@"; fi; }
+title() { # what a page is about: it begins a new one
+  tone=47; if [[ $tui ]]; then body=() page=$1; else printf '\n%s\n' "$1"; fi
+}
+# TEXT WIDTH: lines, broken between words. What a line begins with, its next lines have as spaces.
+wrap() {
+  local line=$1 w=$2 in cut; lines=()
+  in=${line%%[![:space:]-]*}; in=${in//-/ }
+  while ((${#line} > w)); do
+    cut=${line:0:w+1}; cut=${cut% *}
+    [[ $cut =~ [^[:space:]] && ${#cut} -le $w && ${#cut} -gt ${#in} ]] || cut=${line:0:w}
+    lines+=("$cut"); line=${line:${#cut}}; line=$in${line# }
+  done
+  lines+=("$line")
+}
+at() { printf '\e[%d;%dH' "$1" "$2"; }
+line() { printf '%*s' "$1" ''; }
+rule() { local l; printf -v l '%*s' "$1" ''; printf '%s' "${l// /═}"; }
+# KEYS ROWS: draws the page, with ROWS free lines below its text. Sets rows cols top left width next.
+paint() {
+  local t i n rest=() height; read -r rows cols < <(stty size)
+  ((rows > 9 && cols > 39)) || { rows=25 cols=80; }
+  width=$((cols - 10)); ((width <= 84)) || width=84
+  for t in "${body[@]}"; do wrap "$t" $((width - 4)); rest+=("${lines[@]}"); done
+  n=$((rows - 7 - $2)); ((${#rest[@]} <= n)) || rest=("${rest[@]:0:n-1}" "...")
+  rest=("" "${rest[@]}"); height=$((${#rest[@]} + $2 + 2)); top=$(((rows - height) / 2 + 1)) left=$(((cols - width) / 2 + 1))
+  printf '\e[?25l\e[0;97;44m\e[2J'
+  at 1 1; printf '\e[30;46m%s' "$(line "$cols")"; at 1 3; printf 'macOS on a PC setup'
+  at 1 $((cols - 8)); printf 'mini'
+  at "$rows" 1; printf '%s' "$(line "$cols")"; at "$rows" 3; printf '%s' "${1:0:cols-4}"
+  for ((i = 0; i < height; i++)); do # the box's shadow, and the box
+    at $((top + i + 1)) $((left + 2)); printf '\e[40m%s' "$(line "$width")"
+    at $((top + i)) "$left"; box
+    if ((i == 0)); then printf '╔%s╗' "$(rule $((width - 2)))"
+    elif ((i == height - 1)); then printf '╚%s╝' "$(rule $((width - 2)))"
+    else printf '║%s║' "$(line $((width - 2)))"; fi
+  done
+  at "$top" $((left + 3)); printf ' %s ' "${page:0:width-8}"
+  for ((i = 0; i < ${#rest[@]}; i++)); do at $((top + 1 + i)) $((left + 2)); printf '%s' "${rest[i]}"; done
+  next=$((top + 1 + ${#rest[@]}))
+}
+box() { if [[ $tone == 41 ]]; then printf '\e[0;97;41m'; else printf '\e[0;30;47m'; fi; }
+# KEYS CHOICE...: sets chosen to one's index, or to nothing for Esc. A number moves there, Enter takes it.
+menu() {
+  local keys=$1 all=() of=() i j k n c=0; shift; n=$#
+  read -r rows cols < <(stty size); width=$((cols - 10)); ((width <= 84)) || width=84
+  for ((i = 1; i <= n; i++)); do
+    wrap "${!i}" $((width - 10))
+    for j in "${!lines[@]}"; do all+=("$( ((j)) && echo '   ' || printf '%-3s' "$i")${lines[j]}"); of+=($((i - 1))); done
+  done
+  # A key from before this was on the screen must not answer it.
+  while read -rsn1 -t 0.01 k; do :; done
+  paint "$keys" $((${#all[@]} + 2))
+  while :; do
+    for i in "${!all[@]}"; do
+      at $((next + 1 + i)) $((left + 2)); box; ((of[i] != c)) || printf '\e[0;97;44m'
+      k=' '; ((of[i] != c || (i > 0 && of[i > 0 ? i - 1 : 0] == c))) || k='►'
+      printf ' %s %s%s' "$k" "${all[i]}" "$(line $((width - 7 - ${#all[i]})))"
+    done
+    IFS= read -rsn1 k || { chosen=; return; }
+    if [[ $k == $'\e' ]]; then
+      IFS= read -rsn2 -t 0.1 k || k=esc
+      case $k in *A) c=$(((c + n - 1) % n)) ;; *B) c=$(((c + 1) % n)) ;; esc) chosen=; return ;; esac
+    elif [[ $k == [1-9] ]]; then ((k > n)) || c=$((k - 1))
+    elif [[ -z $k ]]; then chosen=$c; return; fi
+  done
+}
+ask() { # what it asks: sets reply to the line typed
+  local k
+  if [[ $tui ]]; then
+    while read -rsn1 -t 0.01 k; do :; done
+    paint "Type your answer, then press Enter" 4
+    wrap "$1" $((width - 4)); ((${#lines[@]} < 3)) || lines=("${lines[@]:0:2}")
+    for k in "${!lines[@]}"; do at $((next + 1 + k)) $((left + 2)); printf '%s' "${lines[k]}"; done
+    at $((next + 3)) $((left + 2)); printf '\e[0;97;44m > %s\e[%dG\e[?25h' "$(line $((width < 44 ? width - 7 : 37)))" $((left + 5))
+    read -r reply; printf '\e[?25l'
+  else read -rp "$1: " reply; fi
+}
+wait_for() { # a page that nothing is asked on, while something runs
+  [[ ! $tui ]] || { paint "Please wait" 1; }
+}
 quit() {
-  trap - EXIT; echo; read -rsn1 -p "Enter: begin again   t: command line   o: turn the PC off " a || a=o; echo
+  local a=o; trap - EXIT
+  if [[ $tui ]]; then
+    say ""; menu "↑↓ Choose   Enter OK" "Begin again" "Command line" "Turn the PC off"
+    case $chosen in 1) a=t ;; 2) a=o ;; *) a=b ;; esac
+    printf '\e[0m\e[2J\e[H\e[?25h'
+  else echo; read -rsn1 -p "Enter: begin again   t: command line   o: turn the PC off " a || a=o; echo; fi
+  [[ ! $tui ]] || exec 2>&3
   case ${a,,} in t) bash; exec "$0" ;; o) systemctl poweroff; sleep infinity ;; *) exec "$0" ;; esac
 }
-no() { bold "$*"; quit; }
-[[ $EUID == 0 ]] || { echo "mac-install: run it as root" >&2; exit 1; }
-[[ -e /etc/mini-install && -f $SRC/installer ]] || { echo "mac-install: this isn't the installer's stick" >&2; exit 1; }
+no() { title "Setup stopped"; say "$@"; quit; }
+[[ $EUID == 0 ]] || { echo "mac-install: run it as root"; exit 1; }
+[[ -e /etc/mini-install && -f $SRC/installer ]] || { echo "mac-install: this isn't the installer's stick"; exit 1; }
 
 # A mistake in this script ends it, and its window would close and take the message along.
 wrote=
 stopped() {
-  bold "The installer stopped because of a mistake in it. What it said is above."
-  if [[ $wrote ]]; then echo "It had begun to change the disk, so macOS is not set up."; else echo "Nothing was changed."; fi
-  echo "Take a photo of this screen."; quit
+  local said=()
+  title "The installer stopped because of a mistake in it"; tone=41
+  [[ ! $tui ]] || { mapfile -t said < <(tail -n 4 $errors); say "${said[@]}" ""; }
+  if [[ $wrote ]]; then say "It had begun to change the disk, so macOS is not set up."; else say "Nothing was changed."; fi
+  say "Take a photo of this screen."; quit
 }
 trap stopped EXIT
 
 # All of it is one command, up to the last line: bash goes on with the next command after a mistake in
 # arithmetic, and the next one here must never be one that writes.
 {
-clear; bold "macOS on a PC: setup"
-echo "This puts macOS on this PC, with a small Linux underneath."
+[[ ! $tui ]] || : >$errors
+title "macOS on a PC: setup"
+say "This puts macOS on this PC, with a small Linux underneath." "" "Looking at this PC..."; wait_for
 
 # --- Can this PC run it? Asked before anything is erased.
 bad=()
@@ -39,8 +135,8 @@ grep -qs amdgpu <(for c in /sys/class/drm/card*/device/driver; do readlink "$c";
   bad+=("It has no AMD graphics card that this system can use. Other cards aren't supported yet.")
 [[ -d /sys/firmware/efi ]] || bad+=("It was started in the old BIOS way: choose the stick's UEFI entry in the PC's boot menu.")
 if ((${#bad[@]})); then
-  bold "macOS would not run on this PC:"; printf '  - %s\n' "${bad[@]}"; echo
-  read -rp "Type  anyway  to go on, or press Enter to stop: " a; [[ $a == anyway ]] || quit
+  title "macOS would not run on this PC"; say "${bad[@]/#/ - }"
+  ask "Type \"anyway\" to go on, or press Enter to stop"; [[ $reply == anyway ]] || quit
 fi
 
 # --- What this PC has. The stick's own disk is in no list.
@@ -54,12 +150,12 @@ mapfile -t disks < <(lsblk -dbnrpo NAME,TYPE,RO,SIZE | awk -v own="/dev/$stick" 
   '$2 == "disk" && $3 == 0 && $1 != own && $1 !~ /^\/dev\/(loop|zram|ram|sr|fd)/ && $4 > 0 { print $1 }')
 name() { local m; m=$(get MODEL "$1"); echo "${1#/dev/} ($(gb "$(get SIZE "$1")") GB${m:+, $m})"; }
 show() { # DISK, and what is on it
-  local p t l; printf '  \033[1m%s\033[0m\n' "$(name "$1")"
+  local p t l row; say "$(name "$1")"
   for p in $(parts "$1"); do
     t=$(get FSTYPE "$p") l=$(get LABEL "$p")
-    printf '      %-12s %6s GB  %s %s\n' "${p#/dev/}" "$(gb "$(get SIZE "$p")")" "${t:-unknown}" "$l"
+    printf -v row '    %-10s %6s GB  %s %s' "${p#/dev/}" "$(gb "$(get SIZE "$p")")" "${t:-unknown}" "$l"; say "$row"
   done
-  [[ -n $(parts "$1") ]] || echo "      is empty"
+  [[ -n $(parts "$1") ]] || say "    is empty"
 }
 other=/run/mac-install/other; mkdir -p $other
 mountpoint -q /sys/firmware/efi/efivars || mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null
@@ -149,9 +245,15 @@ beside() {
   done
 }
 pick() { # what it asks, then the choices: sets picked to a choice's index
-  local n c i=0; echo
+  local n c i=0
+  if [[ $tui ]]; then
+    say "" "$1?"; menu "↑↓ Choose   Enter OK   Esc Stop" "${@:2}"
+    [[ $chosen ]] || no "Nothing was changed."
+    picked=$chosen; return
+  fi
+  echo
   for c in "${@:2}"; do i=$((i + 1)); printf '  %-3s %s\n' $i "$c"; done
-  echo; read -rp "$1? Its number, or Enter to stop: " n
+  echo; ask "$1? Its number, or Enter to stop"; n=$reply
   [[ $n ]] || quit
   [[ $n =~ ^[0-9]{1,2}$ ]] && ((10#$n >= 1 && 10#$n <= i)) || no "There is no choice \"$n\". Nothing was changed."
   picked=$((10#$n - 1))
@@ -164,20 +266,19 @@ for d in "${disks[@]}"; do
   (($(get SIZE "$d") < MIN * GB)) || whole+=("$d")
 done
 ((${#whole[@]})) || no "This PC has no other disk of $MIN GB or more."
-bold "This PC's disks:"; for d in "${disks[@]}"; do show "$d"; done
-bold "How should macOS be installed?"
+title "This PC's disks"; for d in "${disks[@]}"; do show "$d"; done
 hows=("Next to what is on this PC. The other systems and their files stay, and you choose at each start."
   "On a whole disk. EVERYTHING on that disk is deleted.")
 ((! ${#again[@]})) || hows+=("Again, where macOS is now. That macOS and its files are deleted, and nothing else.")
-pick "Which one" "${hows[@]}"; how=$((picked + 1))
+pick "How should macOS be installed" "${hows[@]}"; how=$((picked + 1))
 from='' start='' new=''
 case $how in
   1)
-    echo; echo "Looking for room..."; beside
+    title "Next to what is on this PC"; say "Looking for room..."; wait_for; beside
     if ((! ${#places[@]})); then
-      bold "There is no room for macOS next to the other systems. It needs $MIN GB."
-      ((! ${#cannot[@]})) || printf '  - %s\n' "${cannot[@]}"
-      echo; echo "Nothing was changed. Make some room on the PC, or give macOS a whole disk."; quit
+      title "There is no room for macOS next to the other systems"; say "It needs $MIN GB."
+      ((! ${#cannot[@]})) || say "${cannot[@]/#/ - }"
+      say "" "Nothing was changed. Make some room on the PC, or give macOS a whole disk."; quit
     fi
     texts=()
     for c in "${places[@]}"; do
@@ -188,57 +289,74 @@ case $how in
         texts+=("Make ${at#/dev/} smaller ($(get FSTYPE "$at")${l:+ \"$l\"}, $(gb "$(get SIZE "$at")") GB). It can give up to $(gb "$n") GB.")
       fi
     done
-    bold "Where macOS can go:"
-    pick "Which one" "${texts[@]}"
+    title "Next to what is on this PC"
+    pick "Where should macOS go" "${texts[@]}"
     IFS='|' read -r kind disk at n <<<"${places[$picked]}"
     most=$(gb "$n") best=$most; [[ $kind == free ]] || { best=$((most * 2 / 3)); ((best <= 250)) || best=250; ((best >= MIN)) || best=$MIN; }
-    read -rp "How many GB for macOS, from $MIN to $most? [$best]: " size; size=${size:-$best}
+    title "How large macOS gets"; say "Enter alone gives it $best GB."
+    ask "How many GB for macOS, from $MIN to $most? [$best]"; size=${reply:-$best}
     [[ $size =~ ^[0-9]{1,6}$ ]] && ((10#$size >= MIN && 10#$size <= most)) || no "\"$size\" isn't from $MIN to $most. Nothing was changed."
     new=$((10#$size * GB / MIB * MIB))
     if [[ $kind == take ]]; then from=$at; else start=$at; fi ;;
   2)
-    texts=(); for d in "${whole[@]}"; do texts+=("$(name "$d")"); done
+    texts=(); for d in "${whole[@]}"; do texts+=("$(name "$d")"); done; title "On a whole disk"
     pick "Which disk should macOS get" "${texts[@]}"; disk=${whole[$picked]} ;;
   3)
-    texts=(); for d in "${again[@]}"; do texts+=("$(name "$d")"); done
+    texts=(); for d in "${again[@]}"; do texts+=("$(name "$d")"); done; title "Again, where macOS is now"
     pick "On which disk" "${texts[@]}"; disk=${again[$picked]} ;;
 esac
 ! in_use "$disk" || no "That disk is in use. Nothing was changed."
 
 keys=
 until [[ $keys =~ ^[a-z]{2,3}$ ]] && [[ -f /usr/share/X11/xkb/symbols/$keys ]]; do
-  [[ -z $keys ]] || echo "There is no layout \"$keys\"."
-  read -rp "Your keyboard's layout, for Wi-Fi passwords (us, hu, de, gb...) [us]: " keys; keys=${keys:-us}
+  title "Your keyboard"; [[ -z $keys ]] || say "There is no layout \"$keys\"."
+  say "Enter alone is us."
+  ask "Your keyboard's layout, for Wi-Fi passwords (us, hu, de, gb...) [us]"; keys=${reply:-us}
 done
 
 if [[ $how == 1 ]]; then
-  bold "What will change on $(name "$disk"):"
+  title "What will change on $(name "$disk")"
   if [[ $from ]]; then
-    echo "  - ${from#/dev/} gets smaller, from $(gb "$(get SIZE "$from")") to $(gb $(($(get SIZE "$from") - new))) GB. Its files stay."
-    [[ $(get FSTYPE "$from") != ntfs ]] || echo "    Windows checks that disk by itself the next time it starts."
+    say "  - ${from#/dev/} gets smaller, from $(gb "$(get SIZE "$from")") to $(gb $(($(get SIZE "$from") - new))) GB. Its files stay."
+    [[ $(get FSTYPE "$from") != ntfs ]] || say "    Windows checks that disk by itself the next time it starts."
   fi
-  echo "  - macOS gets $size GB, in two new partitions."
-  echo "  - The PC then starts with a menu: macOS after 5 seconds, or the system you choose."
+  say "  - macOS gets $size GB, in two new partitions."
+  say "  - The PC then starts with a menu: macOS after 5 seconds, or the system you choose."
   if [[ $from ]]; then
-    echo; echo "Have a copy of the files you can't lose. A power cut while a partition gets smaller can"
-    echo "damage it, so keep a laptop plugged in."
+    say "" "Have a copy of the files you can't lose. A power cut while a partition gets smaller can damage it, so keep a laptop plugged in."
   fi
-  word=yes; echo; read -rp "Type  yes  to do this, or press Enter to stop: " sure
+  word=yes; ask "Type \"yes\" to do this, or press Enter to stop"
 else
   word=${disk#/dev/}
   if [[ $how == 2 ]]; then
-    bold "EVERYTHING on $(name "$disk") will be deleted."
-    echo "Other systems on that disk, and their files, can't be brought back. Other disks stay as they are."
+    title "EVERYTHING will be deleted"; tone=41; say "EVERYTHING on $(name "$disk") will be deleted." ""
+    say "Other systems on that disk, and their files, can't be brought back. Other disks stay as they are."
   else
-    bold "The macOS on $(name "$disk") will be deleted, with all its files. The rest of that disk stays."
+    title "That macOS will be deleted"; tone=41; say "The macOS on $(name "$disk") will be deleted, with all its files. The rest of that disk stays."
   fi
-  read -rp "To delete it, type the disk's name ($word): " sure
+  ask "To delete it, type the disk's name ($word)"
 fi
-[[ $sure == "$word" ]] || no "Nothing was changed."
+[[ $reply == "$word" ]] || no "Nothing was changed."
 
 # --- From here on it writes, and Ctrl+C doesn't end it halfway.
 trap '' INT QUIT TSTP; wrote=1
-step() { bold "$1"; shift; "$@" >>/tmp/install.log 2>&1 || { tail -n 15 /tmp/install.log; no "That step failed, so macOS is not set up. What it said is above."; }; }
+doing=()
+step() {
+  local what=$1 busy='' ok said; shift
+  if [[ $tui ]]; then
+    title "Installing macOS's system"; say "${doing[@]/#/ √ }" " ► $what" ""; wait_for; doing+=("$what")
+    # Something that moves, so that a long step doesn't look like a dead one.
+    (trap - INT QUIT TSTP EXIT; i=0; while sleep 0.15; do
+      printf '\e[%d;%dH\e[0;34;47m%s' "$next" $((left + 2)) "$(p=$((i % 40)); printf '%*s███%*s' $((p < 20 ? p : 40 - p)) '' $((p < 20 ? 20 - p : p - 20)) '' | tr ' ' '.')"
+      i=$((i + 1)); done) & busy=$!
+  else printf '\n%s\n' "$what"; fi
+  "$@" >>/tmp/install.log 2>&1; ok=$?
+  [[ ! $busy ]] || { kill $busy; wait $busy; }
+  ((ok)) || return 0
+  mapfile -t said < <(tail -n 12 /tmp/install.log)
+  title "That step failed"; tone=41
+  say "$what" "" "${said[@]}" "" "macOS is not set up."; quit
+}
 boot='' data=''
 uuids() { read -r b </proc/sys/kernel/random/uuid; read -r d </proc/sys/kernel/random/uuid; }
 made() { udevadm settle; boot=/dev/disk/by-partuuid/$b data=/dev/disk/by-partuuid/$d; [[ -b $boot && -b $data ]]; }
@@ -344,10 +462,11 @@ fi
 step "Copying the system..." copy
 step "Adding it to the PC's boot menu..." firmware
 : > /run/mac-install.done; trap - EXIT
-bold "Done. Take the stick out, then press Enter to restart the PC."
-echo "It then downloads macOS from Apple and installs it."
-((! ${#others[@]})) || { echo "Each start shows a menu for 5 seconds, with macOS and:"; printf '  - %s\n' "${others[@]##*|}"; }
-[[ ! $locked ]] || echo "Windows is encrypted (BitLocker), so start it from the PC's own boot menu: from this one, it would ask for its key."
+title "Done"
+say "Take the stick out, then press Enter to restart the PC." "" "It then downloads macOS from Apple and installs it."
+((! ${#others[@]})) || say "" "Each start shows a menu for 5 seconds, with macOS and:" "${others[@]/#*|/ - }"
+[[ ! $locked ]] || say "" "Windows is encrypted (BitLocker), so start it from the PC's own boot menu: from this one, it would ask for its key."
+[[ ! $tui ]] || paint "Enter: restart the PC" 0
 read -r _; systemctl reboot; sleep infinity
 }
 stopped
