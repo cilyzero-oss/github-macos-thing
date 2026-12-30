@@ -37,9 +37,18 @@ def check(name, ok, detail=""):
         failed.append(name)
 
 
+def boot_partition(image):
+    """Where an image's FAT partition of ours starts: the one named macos-boot, or the stick's first."""
+    with open(image, "rb") as f:
+        f.seek(1024); table = f.read(128 * 128)
+    entries = [table[i:i + 128] for i in range(0, len(table), 128)]
+    names = [e[56:].decode("utf-16le", "ignore").split("\0")[0] for e in entries]
+    e = entries[names.index("macos-boot") if "macos-boot" in names else 0]
+    return int.from_bytes(e[32:40], "little") * 512
+
+
 def mtools(image, *cmd):
-    # Both images have their FAT partition at 1 MiB.
-    return subprocess.run([cmd[0], "-i", image + "@@1M", *cmd[1:]], check=True, capture_output=True, text=True,
+    return subprocess.run([cmd[0], "-i", f"{image}@@{boot_partition(image)}", *cmd[1:]], check=True, capture_output=True, text=True,
                           env={**os.environ, "MTOOLS_SKIP_CHECK": "1"}).stdout
 
 
