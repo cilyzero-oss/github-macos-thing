@@ -1,0 +1,23 @@
+name: Drives in Finder, on an Intel Mac
+on: { push: { branches: [test/finder-drives] } }
+permissions: { contents: read }
+jobs:
+  drives:
+    strategy: { fail-fast: false, matrix: { mac: [macos-26-intel, macos-15-intel] } }
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - name: Drives
+        run: |
+          mkdir out; d="/Library/Application Support/PC Updates"; sudo mkdir -p "$d"
+          sudo install -m 755 os/updates/pane/drives "$d/drives"
+          sudo install -m 644 os/updates/pane/drives.plist /Library/LaunchDaemons/local.macos-on-a-pc.drives.plist
+          sudo launchctl bootstrap system /Library/LaunchDaemons/local.macos-on-a-pc.drives.plist; sleep 3
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install -q socat && os/drives/check-mac.sh out
+      - name: Pictures
+        if: ${{ !cancelled() }}
+        run: |
+          cd out
+          for f in *.png; do sips -s format jpeg -s formatOptions 60 --resampleWidth 1100 "$f" --out "/tmp/${f%.png}.jpg" >/dev/null; echo "FILE ${f%.png}.jpg"; base64 -b 900 -i "/tmp/${f%.png}.jpg"; echo END; done
