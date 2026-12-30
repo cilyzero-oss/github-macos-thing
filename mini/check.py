@@ -277,6 +277,28 @@ def take(vm, name):
     check("mac-update takes it", status == 0, text[-300:])
 
 
+def tab(vm, want, timeout=60):
+    """Whether what the Mac's PC Updates tab is told comes to be WANT, a jq condition; and what it is told."""
+    ask = "curl -s http://127.0.0.1:8137/status"
+    return vm.until(f"{ask} | jq -e '{want}'", timeout), vm.sh(ask)[0][-600:]
+
+
+def press(vm, name, new):
+    """The same as take(), as the tab does it: the service finds, downloads and installs it. The release is this PC's."""
+    digest = subprocess.run(["sha256sum", f"{out}/{name}"], check=True, capture_output=True, text=True).stdout.split()[0]
+    os.rename(f"{out}/{name}", f"{out}/macos-pc-mini-{new}.tar")
+    with open(out + "/mini-latest.txt", "w") as f:
+        f.write(f"{new} {digest}\n{new} Something new\n20200101.0000 Something old\n")
+    check("the tab's service runs", *tab(vm, ".installed == \"" + version + "\" and .restart == \"\""))
+    vm.sh("sed -i 's|https://github.com/[^\"]*/download/mini|http://10.0.2.2:8123|' /usr/bin/mac-update /usr/lib/mac-updates/mac-updates && systemctl restart mac-updates")
+    post = "curl -s -X POST -H 'X-Mac-Updates: 1' http://127.0.0.1:8137"
+    tab(vm, "true"); vm.sh(f"{post}/auto?on=0; {post}/check")
+    check("the tab shows the update", *tab(vm, ".newer and .changes == [\"Something new\"] and .phase == \"idle\""))
+    vm.sh(f"{post}/install")
+    check("the tab installs it, for the next restart", *tab(vm, ".installed == \"" + new + "\" and .restart == \"pc\" and .error == \"\" and .phase == \"idle\"", 240))
+    vm.sh("sync")
+
+
 def serve():
     h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=out); h.log_message = lambda *a: None
     s = http.server.ThreadingHTTPServer(("127.0.0.1", 8123), h); threading.Thread(target=s.serve_forever, daemon=True).start()
@@ -285,12 +307,13 @@ def serve():
 
 def update(disk=disk):
     s, name = serve(), updated("20990101.0000", False)
-    vm = VM("update", disk); check("it starts", vm.up()); take(vm, name); vm.off(); s.shutdown(); s.server_close()
+    vm = VM("update", disk); check("it starts", vm.up()); press(vm, name, "20990101.0000"); vm.off(); s.shutdown(); s.server_close()
     open_shell(disk)
     vm = VM("updated", disk); check("the new version starts", vm.up())
     check("it is the new one", "mini.version=20990101.0000" in vm.sh("cat /proc/cmdline")[0])
     check("home is still there", vm.sh("grep kept /home/mac/kept")[1] == 0)
     check("the start counts as good", vm.until("ls /efi/loader/entries | grep -x macos-20990101.0000.conf", 60), vm.sh("ls /efi/loader/entries")[0].replace("\n", " "))
+    check("the tab has nothing left to do", *tab(vm, ".restart == \"\" and .error == \"\""))
     vm.off()
 
 
@@ -300,6 +323,7 @@ def fallback(disk=disk):
     vm = VM("fallback-2", disk)
     ok = vm.up(120)
     check("a version that can't start gives way to the one before", ok and "mini.version=" in (line := vm.sh("cat /proc/cmdline")[0]) and "20990202" not in line)
+    check("the tab says so", *tab(vm, "(.error | test(\"20990202.0000 did not start\")) and .restart == \"\""))
     vm.off()
 
 

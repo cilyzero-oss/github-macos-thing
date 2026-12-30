@@ -22,8 +22,8 @@ pack)
     find output/legal-info -mindepth 1 -maxdepth 1 ! -name 'host-*'
     echo output/host; echo output/target; echo buildroot; } | sort -u >"$list"
   # What this repository adds to the system is added anew by each build, and must not stay once it is gone.
-  not=(--exclude=output/target/opt/reims-vgpu --exclude=output/target/usr/lib/mac-session)
-  while read -r f; do not+=("--exclude=output/target/$f"); done < <(cd "$here/overlay" && find . -type f -printf '%P\n')
+  not=(--exclude=output/target/opt/reims-vgpu --exclude=output/target/usr/lib/mac-session --exclude=output/target/usr/lib/mac-updates)
+  while read -r f; do not+=("--exclude=output/target/$f"); done < <(cd "$here/overlay" && find . ! -type d -printf '%P\n')
   tar -cf - "${not[@]}" -T "$list" | zstd -q -T0 -3 -f -o "$2"; ls -l "$2" ;;
 unpack)
   mkdir -p "$out/dl"; tar -xf "$2" -C "$out" --use-compress-program 'zstd -T0'

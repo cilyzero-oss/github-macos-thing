@@ -30,6 +30,8 @@ cp "$images/bzImage" "$dir/linux"; cp "$tmp/initrd" "$dir/initrd"; cp "$images/r
 rm -f "$images"/macos-pc-mini-*
 tar -C "$tmp" --owner 0 --group 0 -cf "$images/macos-pc-mini-$v.tar" "$v"
 echo "$v $(sha256sum < "$images/macos-pc-mini-$v.tar" | cut -d' ' -f1)" > "$images/mini-latest.txt"
+# What is new, for the Mac's PC Updates tab: "VERSION WHAT" for each commit.
+TZ=UTC git -C "$here/.." log -n 100 --no-merges --date=format-local:%Y%m%d.%H%M --format='%cd %s' >> "$images/mini-latest.txt"
 
 # --- The stick: one FAT partition.
 esp=$tmp/esp; mkdir -p "$esp"/{EFI/BOOT,loader/entries,mini}

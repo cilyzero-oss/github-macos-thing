@@ -1,0 +1,21 @@
+[Unit]
+Description=Updates of this system, and the Mac's tab for them
+# The installer's stick has nothing to update.
+ConditionPathExists=!/etc/mini-install
+After=mac-session.service
+
+[Service]
+User=mac
+WorkingDirectory=/home/mac
+Environment=HOME=/home/mac PATH=/usr/bin:/usr/sbin LANG=C.UTF-8
+ExecStart=/usr/bin/python3 -I /usr/lib/mac-updates/mac-updates
+Restart=always
+RestartSec=5
+# It must not take memory or time from the Mac.
+OOMScoreAdjust=800
+OOMPolicy=continue
+CPUWeight=idle
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

@@ -3,14 +3,14 @@
 # files are not touched. The version that runs now stays beside the new one: if the new one fails
 # to start three times, the PC goes back to it by itself.
 #
-#   mac-update                  the newest of this repository's releases
+#   mac-update                  the newest: the release "mini" of this repository
 #   mac-update FILE | URL       that file (macos-pc-mini-VERSION.tar)
 #   mac-update --entry V UUID [FOLDER]   prints the boot entry of version V, for the installer
 #
 # Where the Mac is in a folder of another Linux's partition, the system's file is there too, and only
 # what the menu starts is on the boot partition, which is that Linux's.
 set -euo pipefail
-RELEASES=https://github.com/cilyzero-oss/github-macos-thing/releases
+RELEASE=https://github.com/cilyzero-oss/github-macos-thing/releases/download/mini
 die() { echo "mac-update: $*" >&2; exit 1; }
 VALID='^[0-9]{8}\.[0-9]{4}$'
 
@@ -25,13 +25,15 @@ if [[ ${1:-} == --entry ]]; then entry "$2" "$3" "${4:-}"; exit 0; fi
 now=$(sed -n 's/.*mini\.version=\([^ ]*\).*/\1/p' /proc/cmdline) data=$(cat /efi/mini/data) from=${1:-}
 dir=$(sed -n 's/.*mini\.dir=\([^ ]*\).*/\1/p' /proc/cmdline) at=/efi/mini; [[ -z $dir ]] || at=/data/system
 work=/data/update; rm -rf $work; mkdir -p $work; trap 'rm -rf $work' EXIT
+# The Mac's disk is a file there that grows: an update never takes the last of its room.
+(($(df -Pm /data | awk 'NR == 2 { print $4 }') > 8192)) || die "less than 8 GB is free beside the Mac's disk; nothing was changed"
 if [[ -z $from ]]; then
-  curl -fsSL "$RELEASES/latest/download/mini-latest.txt" -o $work/latest || die "no update found at $RELEASES"
+  curl -fsSL "$RELEASE/mini-latest.txt" -o $work/latest || die "no update found at $RELEASE"
   read -r new sum <$work/latest
   [[ $new =~ $VALID && $sum =~ ^[0-9a-f]{64}$ ]] || die "the release's version can't be read"
   [[ $new > $now ]] || { echo "Up to date ($now)."; exit 0; }
   echo "Downloading $new (this is $now)..."
-  curl -fL "$RELEASES/latest/download/macos-pc-mini-$new.tar" -o $work/new.tar
+  curl -fL "$RELEASE/macos-pc-mini-$new.tar" -o $work/new.tar
   echo "$sum  $work/new.tar" | sha256sum -s -c || die "the download is damaged; nothing was changed"
   from=$work/new.tar
 elif [[ $from == https://* ]]; then curl -fL "$from" -o $work/new.tar; from=$work/new.tar
