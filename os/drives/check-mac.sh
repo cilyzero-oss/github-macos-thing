@@ -45,7 +45,7 @@ while True:
 S
 sudo "$PY" /tmp/listen.py 2049 "$USER" "$(id -u)" "$(id -g)" & sleep 2
 curl -s http://10.0.2.4:2049/drives
-echo "== by itself"; sudo env PC_UPDATES_TEST=1 sh -x "$d" 2>/tmp/x || true; tail -5 /tmp/x; mount | grep nfs; M=/Volumes/hdd
+echo "== by itself"; sudo env PC_UPDATES_TEST=1 sh -x "$d" 2>/tmp/x || true; tail -5 /tmp/x; mount | grep nfs; ls /Volumes; M=/Volumes/hdd
 ok "hdd is there" test -f $M/sources/main.c; ok "a name with a space" test -d "/Volumes/My Stick"
 ok "accents" grep szia "$M/árvíztűrő.txt"; ok "a link" grep main $M/link
 for o in "${odd[@]}"; do ok "a drive named $o" grep odd "/Volumes/$o/f"; done

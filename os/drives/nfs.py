@@ -634,9 +634,15 @@ class Server:
 
     def mount(self, call, i):
         if call == 1:
-            asked = unicodedata.normalize("NFC", i.opaque(1024).decode(errors="replace")).strip("/")
+            asked = i.opaque(1024).strip(b"/")
+            if asked.startswith(b"hex-"):  # a name with accents, which mount_nfs doesn't take
+                try:
+                    asked = bytes.fromhex(asked[4:].decode())
+                except ValueError:
+                    pass
+            asked = unicodedata.normalize("NFC", asked.decode(errors="replace"))
             for d in self.drives:
-                if d.name.casefold() == asked.casefold():
+                if unicodedata.normalize("NFC", d.name).casefold() == asked.casefold():
                     try:
                         return u32(OK) + self.fh(self.root(d).number) + u32(1, 1)
                     except (OSError, Fault):
