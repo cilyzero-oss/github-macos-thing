@@ -238,11 +238,12 @@ boot_partition() {
   done; done
   [[ $esp ]]
 }
+# An ext4 that notes errors in itself, as it does where making it smaller was cut off, and wasn't checked since.
+flagged() { tune2fs -l "$1" 2>/dev/null | grep -qi '^Filesystem state:.*error'; }
 # Whether a partition can hold the folder: sets room to its free bytes, and old where one is there.
 folder_room() {
   local i; room=0 old=
   [[ $(get FSTYPE "$1") == ext4 ]] && i=$(tune2fs -l "$1" 2>/dev/null) || return 1
-  ! grep -qi '^Filesystem state:.*error' <<<"$i" || return 1
   room=$(ext4_free <<<"$i"); room=$((${room:-0} - $(get SIZE "$1") / 20))
   mount -t ext4 -o ro,noload "$1" $other 2>/dev/null || return 1
   [[ ! -e $other/$FOLDER ]] || old=1
@@ -365,6 +366,7 @@ if [[ $folder ]]; then
   if [[ $loader ]]; then say "  - The start menu on ${esp#/dev/} gets macOS, which starts after 5 seconds. You can choose your other system there."
   else say "  - ${esp#/dev/} gets a start menu: macOS after 5 seconds, or the system you choose."; fi
   say "  - No partition is moved or resized."
+  ! flagged "$folder" || say "  - ${folder#/dev/} notes errors in itself, so it is checked and repaired first. That can take some minutes."
   word=yes; ask "Type \"yes\" to do this, or press Enter to stop"
 elif [[ $how == 1 ]]; then
   title "What will change on $(name "$disk")"
@@ -395,6 +397,7 @@ trap '' INT QUIT TSTP; wrote=1
 doing=() stage=/run/mac-install/stage gauge=
 # How far a step is, for the screen: PERCENT TEXT, from what its programs write.
 gauge_copy() { local n; n=$(cat $stage.copy 2>/dev/null); [[ ! $n ]] || echo "$(($(stat -c %s "${n#* }"/* 2>/dev/null | awk '{ n += $1 } END { print n + 0 }') * 100 / ${n%% *})) Copying"; }
+gauge_check() { gauge_shrink | sed 's/ Part.*/ Checking/'; }
 gauge_shrink() {
   if [[ -s $stage.resize ]]; then
     # resize2fs draws a bar of 40 X's for each part of its work.
@@ -429,7 +432,7 @@ meter() {
 }
 step() {
   local what=$1 busy='' ok said; shift
-  gauge=; case $1 in shrink) gauge=gauge_shrink ;; copy | copy_folder) gauge=gauge_copy ;; esac
+  gauge=; case $1 in shrink) gauge=gauge_shrink ;; copy | copy_folder) gauge=gauge_copy ;; check_folder) gauge=gauge_check ;; esac
   if [[ $tui ]]; then
     title "Installing"; [[ $1 != shrink ]] || { title "DON'T TURN THE PC OFF"; tone=41; }
     say "${doing[@]/#/ √ }" " ► $what" ""
@@ -528,6 +531,7 @@ copy() {
   [[ ! -f $at/table.before ]] || cp $at/table.before $at/data/state/partitions-before.txt
   sync; umount $at/efi $at/data
 }
+check_folder() { rm -f $stage.*; e2fsck -f -p -C 4 "$folder" 4>$stage.check; (($? < 4)); }
 # The same in a folder of another Linux's partition. Its boot partition gets what the menu starts.
 copy_folder() {
   local version uuid u p t i=0 at=/run/mac-install to boot_path='\EFI\systemd\systemd-bootx64.efi' e
@@ -571,6 +575,7 @@ firmware() {
   return 0
 }
 if [[ $folder ]]; then
+  ! flagged "$folder" || step "Checking ${folder#/dev/}..." check_folder
   mapfile -t others < <(loaders "${loader:+$esp}")
 else
 case $how in

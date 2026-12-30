@@ -342,11 +342,14 @@ def folder_start():
     vm.sh("su mac -c 'echo kept > ~/kept'"); vm.off()
     update(folder_disk); fallback(folder_disk)
     vm = installer("folder-again", folder_disk)
-    text = vm.sh("dumpe2fs -h /dev/vda2 2>/dev/null | grep -E 'state|features'")[0]
+    state = "dumpe2fs -h /dev/vda2 2>/dev/null | grep -E 'state|features'"
+    text = vm.sh(state)[0]
     check("it leaves the other system's partition clean", "needs_recovery" not in text and re.search(r"state: *clean$", text, re.M) is not None, text)
     check("and its files the same", vm.sh(SAME.format("/dev/vda2"), 240)[1] == 0)
+    vm.sh("tune2fs -E force_fsck /dev/vda2"); noted = "errors" in vm.sh(state)[0]
     answer(vm, "anyway", "1"); time.sleep(5 * slow); answer(vm, "1", "hu"); vm.shot("folder-again-confirm")
     answer(vm, "yes"); finish(vm)
+    check("a partition that notes errors is checked first", noted and "errors" not in vm.sh(state)[0])
     check("the old Mac is gone, the other files are there", vm.sh("mount -o ro /dev/vda2 /mnt; test ! -e /mnt/macos-on-a-pc/home/mac/kept; s=$?; umount /mnt; (exit $s)")[1] == 0 and vm.sh(SAME.format("/dev/vda2"), 240)[1] == 0)
     vm.off(); open_shell(folder_disk)
     vm = VM("folder-again-start", folder_disk); session(vm); vm.off()
