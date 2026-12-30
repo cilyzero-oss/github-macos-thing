@@ -388,7 +388,7 @@ def kinds():
     vm.sh("sfdisk --delete /dev/vda 3 4; udevadm settle")
     run("free space is used", "anyway", "1", "1", "120", "us", "yes")
     check("the partitions beside it stay", vm.sh("sfdisk -d /dev/vda | grep -cE 'vda[12] '")[0] == "2" and vm.sh("lsblk -nro PARTLABEL /dev/vda | grep -c macos-")[0] == "4")
-    vm.sh("sed 's/^bold \"This PC.s disks:\".*/echo $((1 2))/' /usr/bin/mac-install > /tmp/broken; printf 'anyway\\n' | TERM=dumb bash /tmp/broken > /tmp/run.log 2>&1")
+    vm.sh("sed 's/^title \"This PC.s disks\".*/echo $((1 2))/' /usr/bin/mac-install > /tmp/broken; printf 'anyway\\n' | TERM=dumb bash /tmp/broken > /tmp/run.log 2>&1")
     check("a mistake in the installer stays on the screen", vm.sh("grep -q 'syntax error' /tmp/run.log && grep -q 'Nothing was changed' /tmp/run.log")[1] == 0, vm.sh("tail -n 5 /tmp/run.log")[0])
     vm.sh("unset -f systemctl sleep"); vm.off()
 
