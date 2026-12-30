@@ -19,6 +19,8 @@ each build. It has not run on a real PC, and macOS has not run on it. AMD graphi
 It needs 25 GB of disk and two hours or more the first time, and can't run as root. The results are in
 `../mini-build/output/images`: `macos-pc-mini-VERSION.img` for a USB stick, and `macos-pc-mini-VERSION.tar`,
 the update. GitHub builds the same in the [Mini Linux](../.github/workflows/mini.yml) workflow.
+A build of the branch `mini-linux` that passes its check goes on the release
+[mini](https://github.com/cilyzero-oss/github-macos-thing/releases/tag/mini), with its sources.
 
     mini/check.py ../mini-build/output/images /tmp/check     # installs and starts it in QEMU
 

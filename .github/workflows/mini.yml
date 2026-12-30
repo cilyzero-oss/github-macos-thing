@@ -1,5 +1,5 @@
 # The mini Linux (mini/): compiled whole, from source, then installed and started in a virtual machine.
-# It publishes nothing; the stick's image and the update stay on the run's page for a week.
+# A build of the branch mini-linux that passes goes on the release "mini" (mini/publish.sh).
 name: Mini Linux
 
 on:
@@ -44,6 +44,13 @@ jobs:
           path: /home/runner/mini-build/output/images
           run-id: ${{ steps.what.outputs.run }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ steps.what.outputs.run }}
+        with:
+          name: sources
+          path: /home/runner/sources
+          run-id: ${{ steps.what.outputs.run }}
+          github-token: ${{ github.token }}
       - name: Tools, and room on the disk
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL &
@@ -65,8 +72,9 @@ jobs:
         if: ${{ !steps.what.outputs.run }}
         run: |
           set -o pipefail
-          mini/build.sh 2>&1 | tee /tmp/build.log | grep --line-buffered '>>>' || { tail -n 150 /tmp/build.log; exit 1; }
+          mini/build.sh all legal-info 2>&1 | tee /tmp/build.log | grep --line-buffered '>>>' || { tail -n 150 /tmp/build.log; exit 1; }
           ls -l /home/runner/mini-build/output/images
+          mini/publish.sh sources /home/runner/mini-build/output /home/runner/sources; df -h .
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ !cancelled() && !steps.what.outputs.run }}
         with:
@@ -81,6 +89,13 @@ jobs:
             /home/runner/mini-build/output/images/macos-pc-mini-*
             /home/runner/mini-build/output/images/mini-latest.txt
             /home/runner/mini-build/output/images/mini-SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sources
+          path: /home/runner/sources/
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
@@ -99,6 +114,31 @@ jobs:
             out/*.qemu
             out/summary.txt
           retention-days: 7
+
+  publish:
+    name: Publish
+    needs: build
+    if: ${{ needs.build.result == 'success' && github.ref == 'refs/heads/mini-linux' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mini
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sources
+          path: dist
+      - run: mini/publish.sh release dist "$GITHUB_SHA"
 
   # The repository's caches share 10 GB, and each build saves a new one of 3.5 GB: only the newest stays.
   tidy:
