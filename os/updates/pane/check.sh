@@ -40,18 +40,19 @@ picture 1-current
 state '{"newer": true, "changes": ["Try a mouse lock after a tap of Shift, for Roblox'"'"'s Shift Lock", "Have the guest'"'"'s mouse take its cursor to another display", "Start the Mac on one screen from the boot menu"]}'
 picture 2-newer
 # A press of its button and its switch, where this Mac lets a script do that.
-press() { osascript -e "tell application \"System Events\" to tell process \"System Settings\"
-  repeat with e in (entire contents of window 1)
-    try
-      if $1 then
-        click e
-        return \"pressed\"
-      end if
-    end try
-  end repeat
-end tell" & local p=$!; for _ in {1..25}; do kill -0 $p 2>/dev/null || return 0; sleep 1; done; kill $p; }
-press '(class of e is button) and (name of e is "Update Now")' || true
-press '(class of e is checkbox) and (description of e contains "automatically")' || true
+cat > /tmp/press.m <<'X'
+#import <AppKit/AppKit.h>
+int main(int c, char **v) { // at a share of the screen's width and height
+    CGRect r = CGDisplayBounds(CGMainDisplayID());
+    CGPoint p = {r.size.width * atof(v[1]), r.size.height * atof(v[2])};
+    for (int t = kCGEventLeftMouseDown; t <= kCGEventLeftMouseUp; t++) {
+        CGEventRef e = CGEventCreateMouseEvent(NULL, (CGEventType)t, p, kCGMouseButtonLeft);
+        CGEventPost(kCGHIDEventTap, e); CFRelease(e); usleep(80000);
+    }
+}
+X
+clang -framework AppKit -o /tmp/press /tmp/press.m
+/tmp/press 0.839 0.203; sleep 2; /tmp/press 0.861 0.293
 sleep 2; echo "asked:"; cat /tmp/asked || true
 state '{"phase": "installing", "newer": true, "line": "Compiling reims-vgpu v0.1.0", "changes": ["Try a mouse lock after a tap of Shift, for Roblox'"'"'s Shift Lock"]}'
 picture 3-installing
