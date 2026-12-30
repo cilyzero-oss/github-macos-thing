@@ -143,6 +143,27 @@ jobs:
             /github/home/.cargo/git
           key: linux-1-${{ steps.packages.outputs.month }}-${{ steps.packages.outputs.hash }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
+  # A repository has 10 GB of caches, 2 GB of them for each build here, and GitHub drops the ones used
+  # longest ago once they are over it, the next build's among them. Only the newest is of use.
+  tidy:
+    name: Drop the older builds' caches
+    needs: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=linux-1-&ref=$GITHUB_REF&sort=created_at&direction=desc&per_page=100" \
+            --jq '.actions_caches[1:][] | "\(.id) \(.key)"' |
+            while read -r id key; do
+              echo "Dropping $key"
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
+            done
+
   # As release.yml's "os" job: privileged, as mkarchiso mounts proc, sysfs and devtmpfs.
   usb:
     name: USB installer
