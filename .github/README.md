@@ -74,8 +74,9 @@ no partition, and `./mac dualboot --remove` takes it away. It is for systemd-boo
 - **That entry asks for no Linux password.** Anyone who can start the PC can choose it, and can open a
   terminal with your files from there.
 - macOS fills your main screen, and the others stay off. To try it on more of them, up to four, run
-  `echo 2 > ~/.local/share/reims-ctl/screens`; `rm` that file to go back. With two, the sign-in screen
-  may show no password box, and the cursor may not go over to the other screen.
+  `echo 2 > ~/.local/share/reims-ctl/screens`; `rm` that file to go back. Or press a key while the
+  screen is black before macOS starts, then `s`. With two, the sign-in screen may show no password box,
+  and the cursor may not go over to the other screen.
 - With no desktop beside it, the Mac gets more memory there than in a window: all but 9 GB of the PC's, up
   to 64. `echo 16 > ~/.local/share/reims-ctl/memory` gives it 16 GB instead; `rm` that file to go back.
 - macOS's Restart comes back to macOS (with GRUB, to the menu's default). The PC's power button shuts

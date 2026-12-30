@@ -9,6 +9,10 @@ pkg=$repo/os/pkg lib=$target/usr/lib/mac-session
 
 rm -rf "$target/opt/reims-vgpu"; mkdir -p "$target/opt/reims-vgpu"
 tar -xzf "$REIMS_ARCHIVE" -C "$target/opt/reims-vgpu" --strip-components 1
+# Older programs build just as well, and only a real PC with two screens shows it.
+oldest=2026-12-30T13:10:44Z
+packed=$(sed -n 's/^committed //p' "$target/opt/reims-vgpu/VERSION")
+[[ ! $packed < $oldest ]] || { echo "post-build.sh: the programs are of ${packed:-an unknown time}, and this needs $oldest or newer" >&2; exit 1; }
 # Programs for guests that this system never runs.
 rm -f "$target"/opt/reims-vgpu/qemu/bin/{qemu-system-x86_64,qemu-ga,qemu-io,qemu-storage-daemon,qemu-pr-helper,qemu-vmsr-helper}
 echo 'update = "sudo mac-update"' > "$target/opt/reims-vgpu/packaged.toml"
