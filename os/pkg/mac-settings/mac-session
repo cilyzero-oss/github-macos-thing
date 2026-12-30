@@ -76,9 +76,14 @@ screens() {
   if [[ $now != "$n" ]] && reims-ctl set "$name" --displays "$n" >/dev/null 2>&1; then
     [[ -e $data/displays-before ]] || echo "$now" > "$data/displays-before"
   fi
+  # With several, macOS's cursor can stay behind on the first. The Mac's logs, in vms/NAME/logs, then
+  # have what it does, from both sides, for a report on it.
+  if ((n > 1)) && ! logs && reims-ctl set "$name" --logs true >/dev/null 2>&1; then : > "$data/logs-before"; fi
 }
+logs()   { sed -n '/^\[logs]/,/^\[[^l]/p' "$data/vms/$name/vm.toml" 2>/dev/null | grep -q '^enabled *= *true'; }
 displays() { reims-ctl show "$name" 2>/dev/null | awk '$1 == "displays" { n = $2 + 0 } END { print n ? n : 1 }'; }
 screens_back() {
+  if [[ -e $data/logs-before ]] && reims-ctl set "$name" --logs false >/dev/null 2>&1; then rm -f "$data/logs-before"; fi
   [[ -e $data/displays-before ]] || return 0
   if reims-ctl set "$name" --displays "$(cat "$data/displays-before")" >/dev/null 2>&1; then rm -f "$data/displays-before"; fi
 }

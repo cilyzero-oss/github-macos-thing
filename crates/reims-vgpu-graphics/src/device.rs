@@ -1524,6 +1524,13 @@ impl Queues {
 /// 37089).
 const CROSSING_HOLD_NS: u64 = 1_000_000_000;
 
+/// How many crossings, and shows of the cursor in them, the log has at most (added in this fork).
+const CROSSINGS_LOGGED_MAX: u32 = 100;
+const LANDINGS_LOGGED_MAX: u32 = 600;
+/// Those logged so far.
+static CROSSINGS_LOGGED: AtomicU32 = AtomicU32::new(0);
+static LANDINGS_LOGGED: AtomicU32 = AtomicU32::new(0);
+
 /// How long after a `POINTER_OVER` the guest's cursor hidden on every display, while the guest has
 /// yet to show it on the pointer's display, is taken for the cursor going there
 /// ([`Shared::cursor_hidden_for`]), in nanoseconds: the guest hides it on the display it leaves
@@ -4939,6 +4946,15 @@ impl Shared {
         pointer.over_edge[id as usize] = over_edge;
         let on = pointer.cursor as usize;
         let told_here = pointer.told.is_some_and(|(over, _)| over == id);
+        if pointer.told.is_some()
+            && LANDINGS_LOGGED.fetch_add(1, Ordering::Relaxed) < LANDINGS_LOGGED_MAX
+        {
+            log::info!(
+                "{} ms into the crossing the guest showed its cursor on display {id} at {x},{y}{}",
+                now_ns().saturating_sub(pointer.told_at) / 1_000_000,
+                if over_edge { ", its edge alone" } else { "" }
+            );
+        }
         if over_edge
             && on != id as usize
             && pointer.shown.get(on).copied().flatten() == Some(true)
@@ -5667,6 +5683,15 @@ impl Shared {
             }
             pointer.told = Some((id, pointer.cursor));
             pointer.told_at = now;
+            // Added in this fork: what a crossing does, for a guest whose cursor stays behind.
+            if CROSSINGS_LOGGED.fetch_add(1, Ordering::Relaxed) < CROSSINGS_LOGGED_MAX {
+                log::info!(
+                    "the pointer went over display {id} at {x},{y}, the guest's cursor on display {} at {:?}, the displays at {:?}",
+                    pointer.cursor,
+                    pointer.places[pointer.cursor as usize % pointer.places.len()],
+                    pointer.bounds
+                );
+            }
             pointer.owed = Some(RgfxPointerOver {
                 header: event_header(RGFX_EVT_POINTER_OVER),
                 display: id,
