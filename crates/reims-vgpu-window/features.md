@@ -1655,10 +1655,16 @@ runtime's own device. The switches above apply, and `resolution=` too.
   press of the right button goes down through the guest's mouse, and the
   pointer drives that mouse from 3 points of moving on, until the button comes
   up, or until the guest's cursor has gone along for 300 ms, as the desktop's
-  does and a game's that turns its camera does not. Ctrl+Alt+M locks the
+  does and a game's that turns its camera does not. The moves in the 2 s after
+  a tap of Shift alone do so too, for as long as the cursor stays, as a game
+  may switch a lock of its own by it (Roblox's Shift Lock); for 10 minutes after
+  a cursor stayed so, those after any Shift, Escape or the wheel. Ctrl+Alt+M locks the
   pointer by hand, whatever the guest's cursor does, and lets it go again.
   `test: game::the_right_button_s_moves_lock_where_the_cursor_stays`,
   `test: game::a_lock_by_hand_stays_until_the_person_ends_it`,
+  `test: game::a_tap_of_shift_tries_a_lock`,
+  `test: game::a_tap_of_shift_in_a_right_drag_keeps_its_lock`,
+  `test: native::sdl_thread::input::a_tap_of_shift_has_the_moves_drive_the_guest_s_mouse`,
   `test: native::sdl_thread::input::the_right_button_and_ctrl_alt_m_lock_the_pointer`,
   A hide that begins with a
   button held is a game's after 50 ms, whatever keys are held.

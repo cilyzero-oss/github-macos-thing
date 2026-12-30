@@ -46,7 +46,8 @@
 //! as the pointer moves with it held, it drives that mouse at once: a game that turns its camera so
 //! may take the cursor off the mouse and leave it in sight, which nothing tells the window, and
 //! which only a mouse's motion shows, as the tablet moves the cursor all the same. Where the guest's
-//! cursor goes along, the pointer is the window's again ([`Game::begin_probe`]). And the person may
+//! cursor goes along, the pointer is the window's again ([`Game::begin_probe`]). So do the moves after
+//! a tap of Shift, and in a game after Escape and the wheel ([`Game::expects`]). And the person may
 //! lock the pointer by hand, whatever the guest's cursor does ([`Game::by_hand`]).
 //!
 //! A button goes up by the route it went down by: one pressed while the guest's mouse is driven
@@ -106,6 +107,17 @@ const BACK_IN_GAME_NS: u64 = 500_000_000;
 /// How far the pointer goes with the right button held, in the window's points, before it drives the
 /// guest's mouse ([`Game::begin_probe`], added in this fork): a click stays one.
 const PROBE_FROM: f64 = 3.0;
+
+/// How long after a tap of Shift, or another sign of a game's lock ([`Game::expects`]), the pointer's
+/// next moves may drive the guest's mouse for it.
+const EXPECTED_NS: u64 = 2_000_000_000;
+
+/// How long of moves the guest's cursor is held in place under its mouse before a game is known to be
+/// played ([`Game::playing`]).
+const PLAYS_NS: u64 = 500_000_000;
+
+/// How long a game is known to be played after its cursor was last held in place.
+const PLAYED_NS: u64 = 600_000_000_000;
 
 /// How far a cursor goes that stays where it is, in the window's points: a pixel's rounding.
 const STILL_WITHIN: f64 = 2.0;
@@ -331,10 +343,24 @@ const WATCHED_LOGGED: u64 = 300;
 /// The lines of [`Watch`] logged so far.
 static WATCHED: AtomicU64 = AtomicU64::new(0);
 
-/// The guest's cursor in sight while the pointer drives the guest's mouse with the right button
-/// held ([`Game::begin_probe`]).
+/// What has the pointer's next moves drive the guest's mouse, to see whether the guest's cursor goes
+/// along ([`Game::begin_probe`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Armed {
+    /// Where the pointer was, in the window's points.
+    from: (f64, f64),
+    /// When.
+    at: MonoTime,
+    /// Whether the right button does, which is held through the guest's mouse, and not a key or the
+    /// wheel ([`Game::expects`]).
+    button: bool,
+}
+
+/// The guest's cursor in sight while the pointer drives the guest's mouse ([`Game::begin_probe`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Probe {
+    /// Whether the lock ends as the right button comes up, whose press began it.
+    button: bool,
     /// Where the cursor was last, in the window's points, `None` before it was seen.
     at: Option<(f64, f64)>,
     /// Since when it goes along, while it does.
@@ -398,9 +424,12 @@ pub struct Game {
     /// When the guest last showed its cursor while the pointer drove its mouse
     /// ([`BACK_IN_GAME_NS`]).
     shown_at: Option<MonoTime>,
-    /// Where the right button went down through the guest's mouse, in the window's points, until the
-    /// pointer drives that mouse for it ([`Self::begin_probe`]).
-    armed: Option<(f64, f64)>,
+    /// What has the next moves drive the guest's mouse, until they do ([`Self::begin_probe`]).
+    armed: Option<Armed>,
+    /// Shift is down and no key that types nor button went down since.
+    tapping: bool,
+    /// When a game last held the guest's cursor in place under its mouse ([`PLAYS_NS`]).
+    played: Option<MonoTime>,
     /// The cursor in sight, while the pointer drives the guest's mouse for that.
     probe: Option<Probe>,
     /// The person locked the pointer ([`Self::by_hand`]).
@@ -497,8 +526,11 @@ impl Game {
             let pressed = self.pressed.is_some_and(|since| {
                 now.saturating_duration_since(since) >= Duration::from_nanos(hidden)
             });
-            let typed =
-                !back && !pressed && self.typing.is_some_and(|typing| typing.hid(hidden, now));
+            let expected = self.is_expected(now);
+            let typed = !back
+                && !pressed
+                && !expected
+                && self.typing.is_some_and(|typing| typing.hid(hidden, now));
             let moves = Moves::first(hidden, typed || shaken);
             motion.settle(moves.settle());
             self.moves = Some(moves);
@@ -526,13 +558,71 @@ impl Game {
             return false;
         }
         self.buttons |= bit;
-        self.armed = Some(point);
+        self.armed = Some(Armed {
+            from: point,
+            at: now,
+            button: true,
+        });
         self.pressed = Some(now);
+        self.tapping = false;
         true
     }
 
+    /// Shift went down (`down`) or up with the pointer at `point` at `now`: a tap of it alone, with no
+    /// key that types and no button in between, may switch a game's own lock on or off, as Roblox's
+    /// Shift Lock does with the cursor in sight (added in this fork). While a game is known to be
+    /// played, whatever else went down.
+    pub(crate) fn shift(&mut self, down: bool, point: Option<(f64, f64)>, now: MonoTime) {
+        if down {
+            self.tapping = true;
+        } else if std::mem::take(&mut self.tapping) || self.playing(now) {
+            self.expects(point, now);
+        }
+    }
+
+    /// A key that types or a button went down: a Shift held is no tap ([`Self::shift`]).
+    pub(crate) fn no_tap(&mut self) {
+        self.tapping = false;
+    }
+
+    /// Whether a game held the guest's cursor in place in the last [`PLAYED_NS`]: Escape, which
+    /// leaves its menu, and the wheel, which goes into first person, may begin its lock too then.
+    pub(crate) fn playing(&self, now: MonoTime) -> bool {
+        self.played
+            .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_nanos(PLAYED_NS))
+    }
+
+    /// The guest may have begun a lock at `now`, with the pointer at `point`: the next moves tell
+    /// ([`Self::begin_probe`]), and a hide of the cursor they find is not typing's. A lock under way
+    /// for the right button goes on past the button.
+    pub(crate) fn expects(&mut self, point: Option<(f64, f64)>, now: MonoTime) {
+        if let Some(probe) = &mut self.probe {
+            probe.button = false;
+            return;
+        }
+        if self.armed.is_some_and(|armed| armed.button) || self.held.is_some() {
+            return;
+        }
+        self.armed = point.map(|from| Armed {
+            from,
+            at: now,
+            button: false,
+        });
+        self.moves = None;
+    }
+
+    /// Whether a key or the wheel may have begun a game's lock a moment before `now`
+    /// ([`Self::expects`]).
+    fn is_expected(&self, now: MonoTime) -> bool {
+        self.armed.is_some_and(|armed| {
+            !armed.button
+                && now.saturating_duration_since(armed.at) < Duration::from_nanos(EXPECTED_NS)
+        })
+    }
+
     /// Whether the host's pointer, moved to `point` with the right button held through the guest's
-    /// mouse, begins to drive that mouse, once a press (added in this fork). A game that took the
+    /// mouse, or a moment after a sign of a game's lock ([`Self::expects`]), begins to drive that
+    /// mouse, once for each (added in this fork). A game that took the
     /// cursor off the mouse keeps it in place then, and turns its camera; the desktop's goes along,
     /// and the pointer is the window's again, over it ([`Self::shown`]).
     pub(crate) fn begin_probe(
@@ -541,16 +631,26 @@ impl Game {
         point: (f64, f64),
         now: MonoTime,
     ) -> Option<Hold> {
-        let from = self.armed?;
-        if self.held.is_some() || self.refused || apart(point, from) < PROBE_FROM {
+        let armed = self.armed?;
+        if !armed.button && !self.is_expected(now) {
+            self.armed = None;
+            return None;
+        }
+        if self.held.is_some() || self.refused || apart(point, armed.from) < PROBE_FROM {
             return None;
         }
         if motion.hidden_for().is_some() {
             return None;
         }
         self.armed = None;
-        self.lock(point, "in sight, the right button held", 0);
+        let how = if armed.button {
+            "in sight, the right button held"
+        } else {
+            "in sight, after a key or the wheel"
+        };
+        self.lock(point, how, 0);
         self.probe = Some(Probe {
+            button: armed.button,
             at: None,
             along: None,
             stayed: 0,
@@ -588,9 +688,11 @@ impl Game {
         if self.buttons != 0 {
             return None;
         }
-        self.armed = None;
+        if self.armed.is_some_and(|armed| armed.button) {
+            self.armed = None;
+        }
         self.pressed = None;
-        self.probe.take()?;
+        self.probe.take_if(|probe| probe.button)?;
         let at = self.held.take()?.end("the right button came up");
         Some(Hold::Unlock(cursor.unwrap_or(at)))
     }
@@ -601,6 +703,7 @@ impl Game {
         self.rest = (0.0, 0.0);
         self.watch = None;
         self.moves = None;
+        self.armed = None;
     }
 
     /// The pointer moved to `point` and locked nothing, the guest's cursor at `cursor`, `None`
@@ -735,6 +838,9 @@ impl Game {
             && let Some(probe) = &mut self.probe
         {
             if probe.holds(cursor, now) {
+                if probe.stayed >= PLAYS_NS {
+                    self.played = Some(now);
+                }
                 return None;
             }
             self.probe = None;
@@ -808,6 +914,7 @@ impl Game {
         self.refused = false;
         self.moves = None;
         self.armed = None;
+        self.tapping = false;
         self.probe = None;
         self.by_hand = false;
         let held = self.held.take()?;
@@ -1572,6 +1679,67 @@ pub(crate) mod tests {
         );
         assert!(game.release(Some(&mouse), 2));
         assert_eq!(game.let_up(None), None, "no lock to end");
+    }
+
+    /// A tap of Shift alone has the next moves try the guest's mouse: a lock the cursor stays under
+    /// outlives the right button, and ends once the cursor goes along, as after the next tap. Shift
+    /// for a capital does not, nor a move long after; in a game any Shift does, and the pointer's
+    /// hide then is no typing's
+    #[test]
+    fn a_tap_of_shift_tries_a_lock() {
+        const MS: u64 = 1_000_000;
+        let at = |ms: u64| MonoTime::from_nanos(KEY + ms * MS);
+        let mouse = Mouse::default();
+        let mut game = Game::new();
+        let from = Some((100.0, 100.0));
+        let tap = |game: &mut Game, ms: u64| {
+            game.shift(true, from, at(ms));
+            game.shift(false, from, at(ms + 80));
+        };
+        let to = (110.0, 100.0);
+
+        game.shift(true, from, at(0));
+        game.no_tap();
+        game.shift(false, from, at(80));
+        assert_eq!(game.begin_probe(&mouse, to, at(100)), None, "a capital");
+        tap(&mut game, 0);
+        assert_eq!(game.begin_probe(&mouse, to, at(2100)), None, "long after");
+
+        tap(&mut game, 3000);
+        assert_eq!(game.begin_probe(&mouse, to, at(3100)), Some(Hold::Raw));
+        let shown = |game: &mut Game, x: f64, ms| game.shown_by(&mouse, Some((x, 100.0)), at(ms));
+        for n in 0..100 {
+            assert_eq!(shown(&mut game, 100.0, 3100 + n * 8), None, "it stays");
+        }
+        assert!(game.playing(at(4000)));
+        // The right button in it, down and up.
+        assert!(game.press(Some(&mouse), 2) && game.release(Some(&mouse), 2));
+        assert_eq!(game.let_up(from), None, "the lock is not the button's");
+        // Switched off: the cursor goes along.
+        let end =
+            (0..100).find(|n| shown(&mut game, 100.0 + *n as f64 * 4.0, 4000 + n * 8).is_some());
+        assert!(end.is_some_and(|n| n < 45), "{end:?}");
+
+        game.shift(true, from, at(6000));
+        game.no_tap();
+        game.typed(at(6020));
+        game.shift(false, from, at(6080));
+        let moves = moves_of_a_hide(&mut game, &mouse, KEY + 6100 * MS, 5, 200);
+        assert!(moves.is_some_and(|ms| ms < 100), "in a game: {moves:?}");
+    }
+
+    /// Shift tapped while the right button turns the camera: the lock goes on past the button
+    #[test]
+    fn a_tap_of_shift_in_a_right_drag_keeps_its_lock() {
+        let mouse = Mouse::default();
+        let mut game = Game::new();
+        assert_eq!(probed(&mut game, &mouse, |_| 0.0), None);
+        let now = MonoTime::from_nanos(KEY + 2_100_000_000);
+        game.shift(true, None, now);
+        game.shift(false, None, now);
+        assert!(game.release(Some(&mouse), 2));
+        assert_eq!(game.let_up(None), None);
+        assert!(game.is_on());
     }
 
     /// The person's own lock holds whatever the guest's cursor does, until they let it go, press
