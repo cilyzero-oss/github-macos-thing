@@ -68,7 +68,11 @@ again()   { [[ -n ${MAC_BOOT_ENTRY:-} ]] && pc reboot --boot-loader-entry="$MAC_
 # set before is put back once it has ended, for the Mac in a window on the desktop (mac dualboot).
 screens() {
   local out n=0 now by title most
-  most=$(cat "$data/screens" 2>/dev/null); [[ $most == [1-4] ]] || most=1
+  most=$(most)
+  # One that was turned off for an earlier start takes a moment to be back.
+  if ((most > 1)) && swaymsg -t get_outputs | jq -e 'any(.active | not)' >/dev/null; then
+    swaymsg 'output * enable' >/dev/null; sleep 1
+  fi
   while read -r out; do
     if ((n == most)); then swaymsg "output $out disable" >/dev/null; continue; fi
     n=$((n + 1))
@@ -88,6 +92,7 @@ screens() {
   if ((n > 1)) && ! logs && reims-ctl set "$name" --logs true >/dev/null 2>&1; then : > "$data/logs-before"; fi
 }
 logs()   { sed -n '/^\[logs]/,/^\[[^l]/p' "$data/vms/$name/vm.toml" 2>/dev/null | grep -q '^enabled *= *true'; }
+most()     { local n; n=$(cat "$data/screens" 2>/dev/null); [[ $n == [1-4] ]] || n=1; echo "$n"; }
 displays() { reims-ctl show "$name" 2>/dev/null | awk '$1 == "displays" { n = $2 + 0 } END { print n ? n : 1 }'; }
 screens_back() {
   if [[ -e $data/logs-before ]] && reims-ctl set "$name" --logs false >/dev/null 2>&1; then rm -f "$data/logs-before"; fi
@@ -122,10 +127,14 @@ memory_back() {
 }
 
 menu() {
+  local other
   while :; do
     front
-    ask "Enter: start macOS   w: Wi-Fi   m: this Mac's memory and settings   t: terminal   r: restart the PC   o: turn it off  "
+    other='all screens'; if (($(most) > 1)); then other='one screen'; fi
+    ask "Enter: start macOS   s: use $other   w: Wi-Fi   m: this Mac's memory and settings   t: terminal   r: restart the PC   o: turn it off  "
     case $answer in
+      s) if (($(most) > 1)); then rm -f "$data/screens"; say "macOS will use one screen."
+         else echo 4 > "$data/screens"; say "macOS will use all your screens, up to 4. This is new: if the sign-in screen has no password box, look on the others."; fi ;;
       w) keys nmtui connect ;;
       m) reims-ctl-gui >/dev/null 2>&1; clear ;;
       t) keys bash; clear ;;
