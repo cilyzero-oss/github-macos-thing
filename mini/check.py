@@ -333,11 +333,18 @@ def menu():
     end = time.time() + 90 * slow
     while b"Arch Linux" not in vm.buf and time.time() < end:
         time.sleep(0.1)
-    vm.cmd("send-key", keys=[{"type": "qcode", "data": "down"}]); time.sleep(1); vm.shot("beside-4-menu")
-    vm.type("\n")
+    # The firmware can miss a key: the menu's own highlight says where it is.
+    while time.time() < end:
+        chosen = (re.findall(rb"\x1b\[47m *([A-Z][A-Za-z ]+)|\x1b\[47m *(macOS)", vm.buf) or [(b"", b"macOS")])[-1]
+        chosen = (chosen[0] or chosen[1]).strip()
+        if chosen == b"Arch Linux":
+            break
+        vm.cmd("send-key", keys=[{"type": "qcode", "data": "down" if chosen == b"macOS" else "up"}]); time.sleep(1)
+    vm.shot("beside-4-menu"); vm.type("\n")
     while b"~ # " not in vm.buf and time.time() < end:
         time.sleep(0.1)
-    check("the menu starts the other system", "other.system" in vm.sh("mount -t proc p /proc; cat /proc/cmdline")[0])
+    ok = "other.system" in vm.sh("mount -t proc p /proc; cat /proc/cmdline")[0]
+    check("the menu starts the other system", ok, "" if ok else re.sub(r"[^\n -~]|\x1b\[[0-9;]*[a-zA-Z]", "", vm.buf[-1500:].decode(errors="replace")))
     told = vm.sh("mount -t sysfs s /sys; mount -t efivarfs e /sys/firmware/efi/efivars; cat /sys/firmware/efi/efivars/LoaderDevicePartUUID-* | tr -cd 'A-F0-9a-f-'")[0]
     check("which is told of its own boot partition", told.lower().endswith(boot.lower()) and boot != "", f"{told[-36:]} for {boot}")
     vm.p.kill(); vm.p.wait()

@@ -20,12 +20,29 @@ jobs:
     name: Build and start
     runs-on: ubuntu-26.04
     timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: read
     env:
       MINI_BUILD: /home/runner/mini-build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A commit that changes only the check can name a run whose files to check, in a line of its
+      # message: "Check-run: ID". That takes minutes, where compiling takes an hour.
+      - name: What to check
+        id: what
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: echo "run=$(sed -nE 's/^Check-run: ([0-9]+)$/\1/p' <<<"$MESSAGE" | head -n 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ steps.what.outputs.run }}
+        with:
+          name: mini
+          path: /home/runner/mini-build/output/images
+          run-id: ${{ steps.what.outputs.run }}
+          github-token: ${{ github.token }}
       - name: Tools, and room on the disk
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL &
@@ -34,7 +51,8 @@ jobs:
             libssl-dev mtools ovmf perl python3 qemu-system-x86 rsync unzip wget zstd
           wait; df -h .
       # What was compiled and downloaded before. Saved also where a later step fails.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - if: ${{ !steps.what.outputs.run }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             /home/runner/mini-build/ccache
@@ -43,12 +61,13 @@ jobs:
           restore-keys: mini-1-
       - name: Compile
         id: compile
+        if: ${{ !steps.what.outputs.run }}
         run: |
           set -o pipefail
           mini/build.sh 2>&1 | tee /tmp/build.log | grep --line-buffered '>>>' || { tail -n 150 /tmp/build.log; exit 1; }
           ls -l /home/runner/mini-build/output/images
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !steps.what.outputs.run }}
         with:
           path: |
             /home/runner/mini-build/ccache
@@ -70,7 +89,7 @@ jobs:
           sudo chmod 666 /dev/kvm
           mini/check.py /home/runner/mini-build/output/images out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         with:
           name: check
           path: |
