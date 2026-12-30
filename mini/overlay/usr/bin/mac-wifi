@@ -17,7 +17,9 @@ networks() {
 }
 while :; do
   clear; echo "Looking for networks..."
-  iwctl station "$dev" scan >/dev/null 2>&1; sleep 5
+  iwctl station "$dev" scan >/dev/null 2>&1
+  # With many channels to listen on, a card can take longer than a few seconds.
+  for i in {1..15}; do sleep 1; ((i < 4)) || iwctl station "$dev" show 2>/dev/null | grep -qE 'Scanning +yes' || break; done
   mapfile -t nets < <(networks)
   clear; echo "Wi-Fi networks:"; echo
   for i in "${!nets[@]}"; do
