@@ -49,6 +49,8 @@ online()  { curl -sfI --max-time 10 -o /dev/null https://www.apple.com/; }
 say()     { printf '\n\033[1m%s\033[0m\n' "$*"; }
 # The key pressed for a question, in lower case; empty for Enter.
 ask()     { read -rsn1 -p "$1 " answer || exit 0; answer=${answer,,}; echo; }
+# mini/'s system has no NetworkManager, and mac-wifi in its place.
+wifi()    { if command -v nmtui >/dev/null; then nmtui connect; else mac-wifi; fi; }
 front()   { swaymsg '[app_id="^mac-session$"] focus, fullscreen enable' >/dev/null 2>&1 || true; }
 # Whether macOS shut down or restarted, by the last line on either in QEMU's log; empty where it ended
 # another way. A restart ends QEMU too, as it is started with -no-reboot.
@@ -61,26 +63,27 @@ pc()      { systemctl "$@" && { trap '' INT QUIT; exec sleep infinity; }; }
 # macOS's Restart restarts the PC, back into macOS where that is not what the PC starts by itself.
 again()   { [[ -n ${MAC_BOOT_ENTRY:-} ]] && pc reboot --boot-loader-entry="$MAC_BOOT_ENTRY"; pc reboot; }
 
-# The Mac fills one of the PC's screens, the one that has workspace 1, and the others are off: with
-# several displays macOS can take another as its main one, and its sign-in and cursor are then not
-# where they are looked for. A number in reims-ctl's folder, in the file "screens", up to 4, has it
-# take so many: window N then fills screen N. The Mac counts its displays as it starts. The number that was
-# set before is put back once it has ended, for the Mac in a window on the desktop (mac dualboot).
+# The Mac fills one of the PC's screens, the one chosen in the menu or else the one that has workspace
+# 1, and the others are off: with several displays macOS can take another as its main one, and its
+# sign-in and cursor are then not where they are looked for. A number in reims-ctl's folder, in the
+# file "screens", up to 4, has it take so many: window N then fills screen N. The Mac counts its
+# displays as it starts. The number that was set before is put back once it has ended, for the Mac in
+# a window on the desktop (mac dualboot).
 screens() {
-  local out n=0 now by title most
+  local out n=0 now by title most chosen
+  chosen=$(cat "$data/screen" 2>/dev/null)
   most=$(most)
-  # One that was turned off for an earlier start takes a moment to be back.
-  if ((most > 1)) && swaymsg -t get_outputs | jq -e 'any(.active | not)' >/dev/null; then
-    swaymsg 'output * enable' >/dev/null; sleep 1
-  fi
+  all_on
   while read -r out; do
     if ((n == most)); then swaymsg "output $out disable" >/dev/null; continue; fi
     n=$((n + 1))
     swaymsg "workspace $n output $out" >/dev/null
     swaymsg "workspace number $n" >/dev/null
+    # It can exist already, on another screen.
+    swaymsg "move workspace to output $out" >/dev/null
     title='^Reims vGPU(?! .port [1-9])'; if ((n > 1)); then title="^Reims vGPU .port $((n - 1))[)]"; fi
     for by in app_id class; do swaymsg "assign [$by=\"^reims-vgpu\$\" title=\"$title\"] workspace number $n" >/dev/null; done
-  done < <(swaymsg -t get_outputs | jq -r 'map(select(.active)) | sort_by(.current_workspace != "1", .rect.x) | .[] | .name')
+  done < <(swaymsg -t get_outputs | jq -r --arg c "$chosen" 'map(select(.active)) | sort_by(.name != $c, .current_workspace != "1", .rect.x) | .[] | .name')
   swaymsg "workspace number 1" >/dev/null
   ((n)) || return 0
   now=$(displays)
@@ -92,6 +95,16 @@ screens() {
   if ((n > 1)) && ! logs && reims-ctl set "$name" --logs true >/dev/null 2>&1; then : > "$data/logs-before"; fi
 }
 logs()   { sed -n '/^\[logs]/,/^\[[^l]/p' "$data/vms/$name/vm.toml" 2>/dev/null | grep -q '^enabled *= *true'; }
+# Turns on the screens that were off for an earlier start. By name: what was said of one by its name
+# stands against "output *". The first try can fail in the graphics driver where the next one doesn't.
+all_on() {
+  local out off i
+  for i in {1..6}; do
+    off=$(swaymsg -t get_outputs | jq -r '.[] | select(.active | not) | .name'); [[ $off ]] || return 0
+    while read -r out; do swaymsg "output $out enable, output $out power on" >/dev/null; done <<<"$off"
+    sleep 0.5
+  done
+}
 most()     { local n; n=$(cat "$data/screens" 2>/dev/null); [[ $n == [1-4] ]] || n=1; echo "$n"; }
 displays() { reims-ctl show "$name" 2>/dev/null | awk '$1 == "displays" { n = $2 + 0 } END { print n ? n : 1 }'; }
 screens_back() {
@@ -126,16 +139,27 @@ memory_back() {
   if reims-ctl set "$name" --memory "$(cat "$data/memory-before")M" >/dev/null 2>&1; then rm -f "$data/memory-before"; fi
 }
 
+# This menu goes to the PC's next screen, and macOS with it from then on.
+next_screen() {
+  local to
+  all_on
+  to=$(swaymsg -t get_outputs | jq -r 'map(select(.active)) | sort_by(.name) | (map(.focused) | index(true) // 0) as $i | .[($i + 1) % length].name // empty')
+  [[ $to ]] && swaymsg "move workspace to output $to" >/dev/null && echo "$to" > "$data/screen"
+}
+several() { (($(swaymsg -t get_outputs | jq length) > 1)); }
+
 menu() {
-  local other
+  local other next
   while :; do
     front
     other='all screens'; if (($(most) > 1)); then other='one screen'; fi
-    ask "Enter: start macOS   s: use $other   w: Wi-Fi   m: this Mac's memory and settings   t: terminal   r: restart the PC   o: turn it off  "
+    next=; if several && (($(most) == 1)); then next="n: use the next screen   "; fi
+    ask "Enter: start macOS   s: use $other   ${next}w: Wi-Fi   m: this Mac's memory and settings   t: terminal   r: restart the PC   o: turn it off  "
     case $answer in
       s) if (($(most) > 1)); then rm -f "$data/screens"; say "macOS will use one screen."
          else echo 4 > "$data/screens"; say "macOS will use all your screens, up to 4. This is new: if the sign-in screen has no password box, look on the others."; fi ;;
-      w) keys nmtui connect ;;
+      n) if [[ $next ]]; then next_screen; clear; say "macOS will use this screen."; fi ;;
+      w) keys wifi ;;
       m) reims-ctl-gui >/dev/null 2>&1; clear ;;
       t) keys bash; clear ;;
       r) pc reboot ;;
@@ -152,7 +176,7 @@ while ! have; do
   until online; do
     say "This PC isn't online yet."
     ask "Enter: choose a Wi-Fi network   r: try again   t: terminal   o: turn the PC off  "
-    case $answer in r) ;; t) keys bash ;; o) pc poweroff ;; *) keys nmtui connect ;; esac
+    case $answer in r) ;; t) keys bash ;; o) pc poweroff ;; *) keys wifi ;; esac
   done
   MAC_START_ARGS=--extra-args=-no-reboot keys mac new && break
   say "macOS isn't installed yet. What it said is above. A download picks up where it stopped."
