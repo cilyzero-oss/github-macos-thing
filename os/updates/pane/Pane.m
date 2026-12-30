@@ -78,6 +78,8 @@ static NSTextField *Label(CGFloat size, NSFontWeight weight, NSColor *color) {
     [_button setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
     NSStackView *top = [NSStackView stackViewWithViews:@[ icon, words, _button ]];
     top.spacing = 14;
+    top.distribution = NSStackViewDistributionFill; // the words take the room, and the button ends the row
+    [words setHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
 
     _bar = [NSProgressIndicator new];
     _bar.style = NSProgressIndicatorStyleBar;
@@ -91,6 +93,8 @@ static NSTextField *Label(CGFloat size, NSFontWeight weight, NSColor *color) {
     _auto.accessibilityLabel = autoLabel.stringValue;
     [_auto setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
     NSStackView *autoRow = [NSStackView stackViewWithViews:@[ autoLabel, _auto ]];
+    autoRow.distribution = NSStackViewDistributionFill;
+    [autoLabel setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
 
     _listTitle = Label(13, NSFontWeightSemibold, NSColor.labelColor);
     _listTitle.stringValue = @"What’s new";

@@ -39,6 +39,20 @@ sleep 10
 picture 1-current
 state '{"newer": true, "changes": ["Try a mouse lock after a tap of Shift, for Roblox'"'"'s Shift Lock", "Have the guest'"'"'s mouse take its cursor to another display", "Start the Mac on one screen from the boot menu"]}'
 picture 2-newer
+# A press of its button and its switch, where this Mac lets a script do that.
+press() { osascript -e "tell application \"System Events\" to tell process \"System Settings\"
+  repeat with e in (entire contents of window 1)
+    try
+      if $1 then
+        click e
+        return \"pressed\"
+      end if
+    end try
+  end repeat
+end tell" & local p=$!; for _ in {1..25}; do kill -0 $p 2>/dev/null || return 0; sleep 1; done; kill $p; }
+press '(class of e is button) and (name of e is "Update Now")' || true
+press '(class of e is checkbox) and (description of e contains "automatically")' || true
+sleep 2; echo "asked:"; cat /tmp/asked || true
 state '{"phase": "installing", "newer": true, "line": "Compiling reims-vgpu v0.1.0", "changes": ["Try a mouse lock after a tap of Shift, for Roblox'"'"'s Shift Lock"]}'
 picture 3-installing
 state '{"restart": "pc", "linux_step": true}'
