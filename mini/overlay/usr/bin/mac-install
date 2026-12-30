@@ -7,12 +7,21 @@ set -u
 MIN=${MIN_GB:-100} SRC=/efi/mini ESP_MIB=3072 GB=1000000000 MIB=1048576
 bold() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 quit() {
-  echo; read -rsn1 -p "Enter: begin again   t: command line   o: turn the PC off " a || a=o; echo
+  trap - EXIT; echo; read -rsn1 -p "Enter: begin again   t: command line   o: turn the PC off " a || a=o; echo
   case ${a,,} in t) bash; exec "$0" ;; o) systemctl poweroff; sleep infinity ;; *) exec "$0" ;; esac
 }
 no() { bold "$*"; quit; }
 [[ $EUID == 0 ]] || { echo "mac-install: run it as root" >&2; exit 1; }
 [[ -e /etc/mini-install && -f $SRC/installer ]] || { echo "mac-install: this isn't the installer's stick" >&2; exit 1; }
+
+# A mistake in this script ends it, and its window would close and take the message along.
+wrote=
+stopped() {
+  bold "The installer stopped because of a mistake in it. What it said is above."
+  if [[ $wrote ]]; then echo "It had begun to change the disk, so macOS is not set up."; else echo "Nothing was changed."; fi
+  echo "Take a photo of this screen."; quit
+}
+trap stopped EXIT
 
 clear; bold "macOS on a PC: setup"
 echo "This puts macOS on this PC, with a small Linux underneath."
@@ -119,11 +128,12 @@ beside() {
     if [[ $(get PTTYPE "$d") != gpt ]]; then cannot+=("$(name "$d"): its partition table is of the old kind (MBR)"); continue; fi
     if in_use "$d"; then cannot+=("$(name "$d"): it is in use"); continue; fi
     ss=$(get LOG-SEC "$d")
-    while read -r s n; do
+    # It prints Start, End, Sectors and Size, whatever columns it is asked for.
+    while read -r s _ n _; do
       # From one whole MiB to another.
       n=$(((s + n) * ss / MIB)); s=$(((s * ss + MIB - 1) / MIB)); n=$(((n - s) * MIB))
       ((n < MIN * GB)) || places+=("free|$d|$((s * MIB / ss))|$n")
-    done < <(sfdisk -q -F -o Start,Sectors "$d" 2>/dev/null | awk '$1 ~ /^[0-9]+$/')
+    done < <(sfdisk -q -F "$d" 2>/dev/null | awk '$1 ~ /^[0-9]+$/')
     for p in $(parts "$d"); do
       (($(get SIZE "$p") >= MIN * GB)) && [[ $(get PARTLABEL "$p") != macos-* ]] || continue
       if sleeps; then why="a Linux on this PC is asleep (hibernated): start it, and turn it off"
@@ -224,7 +234,7 @@ fi
 [[ $sure == "$word" ]] || no "Nothing was changed."
 
 # --- From here on it writes, and Ctrl+C doesn't end it halfway.
-trap '' INT QUIT TSTP
+trap '' INT QUIT TSTP; wrote=1
 step() { bold "$1"; shift; "$@" >>/tmp/install.log 2>&1 || { tail -n 15 /tmp/install.log; no "That step failed, so macOS is not set up. What it said is above."; }; }
 boot='' data=''
 uuids() { read -r b </proc/sys/kernel/random/uuid; read -r d </proc/sys/kernel/random/uuid; }
@@ -330,7 +340,7 @@ if lsblk -nro FSTYPE | grep -qx BitLocker; then
 fi
 step "Copying the system..." copy
 step "Adding it to the PC's boot menu..." firmware
-: > /run/mac-install.done
+: > /run/mac-install.done; trap - EXIT
 bold "Done. Take the stick out, then press Enter to restart the PC."
 echo "It then downloads macOS from Apple and installs it."
 ((! ${#others[@]})) || { echo "Each start shows a menu for 5 seconds, with macOS and:"; printf '  - %s\n' "${others[@]##*|}"; }

@@ -303,10 +303,10 @@ SAME = "mount -o ro {0} /mnt && (cd /mnt && test $(wc -l < sums) -gt 100 && sha2
 
 
 def beside():
-    """A disk as a Linux has it: a boot partition, and all the rest its own."""
+    """A disk as a Linux has it: a boot partition, all the rest its own, and the bit at the end that no partition has."""
     blank(shared, "400G")
     vm = installer("beside", shared)
-    vm.sh("printf 'label: gpt\\nsize=1GiB, type=U, name=EFI\\ntype=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name=root, attrs=GUID:59\\n' | sfdisk /dev/vda && udevadm settle && mkfs.fat -F 32 /dev/vda1 && mkfs.ext4 -q -F -L arch /dev/vda2")
+    vm.sh("printf 'label: gpt\\nsize=1GiB, type=U, name=EFI\\nsize=836757504, type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name=root, attrs=GUID:59\\n' | sfdisk /dev/vda && udevadm settle && mkfs.fat -F 32 /dev/vda1 && mkfs.ext4 -q -F -L arch /dev/vda2")
     # The other system: a systemd-boot of its own, and a Linux that ends in a command line on the serial console.
     vm.sh("mount /dev/vda1 /mnt && mkdir -p /mnt/EFI/systemd /mnt/loader/entries && cp /efi/EFI/BOOT/BOOTX64.EFI /mnt/EFI/systemd/systemd-bootx64.efi && cp /efi/mini/*/linux /efi/mini/*/initrd /mnt/ && printf 'title Arch Linux\\nlinux /linux\\ninitrd /initrd\\noptions console=ttyS0 rdinit=/bin/sh other.system\\n' > /mnt/loader/entries/arch.conf; umount /mnt")
     check("the other system is made", vm.sh("mount /dev/vda2 /mnt && " + FILL, 240)[1] == 0)
@@ -381,6 +381,11 @@ def kinds():
     run("NTFS gives room", "anyway", "1", "1", "110", "us", "yes")
     text, status = vm.sh("ntfsresize --info --force /dev/vda2 && for n in 1 2 3 4 5 6; do ntfscat -f /dev/vda2 n$n 2>/dev/null | cmp - /tmp/n$n || exit_=1; done; test -z \"$exit_\"", 240)
     check("it is sound, and every file is the same", status == 0, text[-300:] if status else "")
+    vm.sh("sfdisk --delete /dev/vda 3 4; udevadm settle")
+    run("free space is used", "anyway", "1", "1", "120", "us", "yes")
+    check("the partitions beside it stay", vm.sh("sfdisk -d /dev/vda | grep -cE 'vda[12] '")[0] == "2" and vm.sh("lsblk -nro PARTLABEL /dev/vda | grep -c macos-")[0] == "4")
+    vm.sh("sed 's/^bold \"This PC.s disks:\".*/echo $((1 2))/' /usr/bin/mac-install > /tmp/broken; printf 'anyway\\n' | TERM=dumb bash /tmp/broken > /tmp/run.log 2>&1")
+    check("a mistake in the installer stays on the screen", vm.sh("grep -q 'syntax error' /tmp/run.log && grep -q 'Nothing was changed' /tmp/run.log && grep -q 'Enter: begin again' /tmp/run.log")[1] == 0, vm.sh("tail -n 5 /tmp/run.log")[0])
     vm.sh("unset -f systemctl sleep"); vm.off()
 
 
