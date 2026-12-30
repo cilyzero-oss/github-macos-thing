@@ -209,8 +209,7 @@ drives_sync() {
   read -ra port <<<"$rest"; [[ $rest == *[\'\"]* ]] || rest=${port[*]}   # without the spaces left over
   rest=${rest#"${rest%%[! ]*}"}; rest=${rest%"${rest##*[! ]}"}; new=$rest
   if [[ -s $SHARED ]] && grep -qE '^ *network  *user' <<<"$shown"; then
-    # NFS, and the port at which Finder asks for NFS's.
-    for port in 2049 111; do new+=" ${start}$port-cmd:bash $HERE/mac drives serve'"; done
+    new+=" ${start}2049-cmd:bash $HERE/mac drives serve'"
     if smbd >/dev/null; then new+=" ${start}445-cmd:bash $HERE/mac drives serve smb'"; fi
   fi
   new=${new# }
@@ -226,8 +225,7 @@ drives_say() {
   done < <(drives)
   [[ $any ]] || echo "  No other drive is mounted now. Open it once in your file manager, then look again."
   if [[ $mode == off ]]; then echo "Turn it on with:  ./mac drives on"; return; fi
-  echo "They show up in the Mac's Finder by themselves once its PC Updates tab is there (./mac updates)."
-  echo "Without it: Finder, Go, Connect to Server, nfs://10.0.2.4/NAME , with a drive's name from above."
+  echo "They show up in the Mac's Finder by themselves once Add PC Updates was opened in the Mac (./mac updates)."
 }
 
 drives_set() {

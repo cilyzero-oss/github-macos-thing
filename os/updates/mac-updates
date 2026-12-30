@@ -75,7 +75,8 @@ class Updater:
     def installed(self):
         try:
             if f := self.version_file():
-                return f.read_text().strip()
+                # "NAME VERSION", then lines on the build.
+                return (f.read_text().split("\n", 1)[0].split() or [""])[-1]
             return self.record().get("commit", "")[:9]
         except (OSError, tomllib.TOMLDecodeError):
             return ""

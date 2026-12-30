@@ -120,7 +120,7 @@ that turns automatic updates off. The tab then keeps itself up to date. The same
 ```
 
 From the Mac's next start your PC's other drives show up in its Finder by themselves, as a card or a stick
-does: in the sidebar, on the desktop, and gone when you eject them. There is nothing to install in Linux.
+does: on the desktop, in the sidebar under **10.0.2.4**, and gone when you eject them. There is nothing to install in Linux.
 The Mac needs the **Add PC Updates** installer from above once. A tab that is there already gets what it takes by itself.
 
 - **macOS can change and delete files there**, as on any drive, and what Finder deletes there is gone at once,
