@@ -63,12 +63,12 @@ pc()      { systemctl "$@" && { trap '' INT QUIT; exec sleep infinity; }; }
 # macOS's Restart restarts the PC, back into macOS where that is not what the PC starts by itself.
 again()   { [[ -n ${MAC_BOOT_ENTRY:-} ]] && pc reboot --boot-loader-entry="$MAC_BOOT_ENTRY"; pc reboot; }
 
-# The Mac fills one of the PC's screens, the one that was chosen in the menu or else the one that has
-# workspace 1, and the others are off: with
-# several displays macOS can take another as its main one, and its sign-in and cursor are then not
-# where they are looked for. A number in reims-ctl's folder, in the file "screens", up to 4, has it
-# take so many: window N then fills screen N. The Mac counts its displays as it starts. The number that was
-# set before is put back once it has ended, for the Mac in a window on the desktop (mac dualboot).
+# The Mac fills one of the PC's screens, the one chosen in the menu or else the one that has workspace
+# 1, and the others are off: with several displays macOS can take another as its main one, and its
+# sign-in and cursor are then not where they are looked for. A number in reims-ctl's folder, in the
+# file "screens", up to 4, has it take so many: window N then fills screen N. The Mac counts its
+# displays as it starts. The number that was set before is put back once it has ended, for the Mac in
+# a window on the desktop (mac dualboot).
 screens() {
   local out n=0 now by title most chosen
   chosen=$(cat "$data/screen" 2>/dev/null)

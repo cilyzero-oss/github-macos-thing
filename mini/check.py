@@ -453,14 +453,17 @@ def again(image=shared, name="again", choice="4"):
 def wifi():
     """Joins networks that the kernel only pretends (mac80211_hwsim), with iwd as their access points."""
     vm = installer("wifi")
-    vm.sh("modprobe mac80211_hwsim radios=4; sleep 5; for n in 1 2 3; do iwctl device wlan$n set-property Mode ap; done; sleep 2", 90)
+    vm.sh("modprobe mac80211_hwsim radios=4")
     names = ["Plain-1234", "Two  spaces 5G", "Kávé & \"Tea\""]
     for n, name in enumerate(names):
-        vm.sh(f"iwctl ap wlan{n + 1} start '{name}' 'pass word {n}'; sleep 1")
+        w = f"wlan{n + 1}"
+        # iwd takes a moment for each step, and refuses the next one until then.
+        up = vm.until(f"iwctl device {w} set-property Mode ap; sleep 1; iwctl ap {w} start '{name}' 'pass word {n}'; sleep 1; iwctl ap {w} show | grep -qE 'Started +yes'", 30)
+        check(f"an access point is there: {name}", up, "" if up else vm.sh(f"iwctl device list; iwctl ap {w} show; journalctl -b -u iwd -o cat --no-pager | tail -n 15; dmesg | tail -n 5")[0])
     for n, name in enumerate(names):
         listed = vm.sh("printf 'q\\n' | TERM=dumb mac-wifi", 90)[0]
         m = re.search(r"^ +(\d+)  " + re.escape(name) + r"$", listed, re.M)
-        check(f"the list has: {name}", m is not None, "" if m else listed[-300:])
+        check(f"the list has: {name}", m is not None, "" if m else listed[-300:] + vm.sh("iwctl station wlan0 show; iwctl station wlan0 get-networks; journalctl -b -u iwd -o cat --no-pager | tail -n 15")[0])
         if m:
             text, status = vm.sh(f"printf '%s\\n' {m[1]} 'wrong password' x {m[1]} 'pass word {n}' > /tmp/keys; timeout 200 mac-wifi < /tmp/keys", 230)
             state = vm.sh("iwctl station wlan0 show | grep -E 'State|Connected network'")[0]
