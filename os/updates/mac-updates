@@ -29,6 +29,7 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 REF = "refs/mac-updates/latest"
 # The mini Linux: its version, its boot partition's folder, and where its updates are.
 MINI = Path(os.environ.get("MAC_MINI_VERSION", "/usr/lib/mac-session/version"))
+CMDLINE = Path(os.environ.get("MAC_MINI_CMDLINE", "/proc/cmdline"))
 MINI_BOOT = Path(os.environ.get("MAC_MINI_BOOT", "/efi"))
 MINI_FEED = os.environ.get("MAC_MINI_FEED", "https://github.com/cilyzero-oss/github-macos-thing/releases/download/mini/mini-latest.txt")
 
@@ -57,7 +58,9 @@ class Mini:
     VALID = re.compile(r"[0-9]{8}\.[0-9]{4}")
 
     def runs(self):
-        return MINI.read_text().strip()
+        # As mac-update tells it: what the boot entry started.
+        m = re.search(r"\bmini\.version=(\S+)", CMDLINE.read_text())
+        return m[1] if m else MINI.read_text().strip()
 
     def entry(self, sign):
         """The newest version, newer than the one that runs, that waits for a restart ("waits") or did not start ("fell")."""
