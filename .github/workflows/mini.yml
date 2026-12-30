@@ -79,3 +79,24 @@ jobs:
             out/*.qemu
             out/summary.txt
           retention-days: 7
+
+  # The repository's caches share 10 GB, and each build saves a new one of 3.5 GB: only the newest stays.
+  tidy:
+    name: Drop the older builds' caches
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=mini-1-&ref=$GITHUB_REF&sort=created_at&direction=desc&per_page=100" \
+            --jq '.actions_caches[1:][] | "\(.id) \(.key)"' |
+            while read -r id key; do
+              echo "Dropping $key"
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
+            done
