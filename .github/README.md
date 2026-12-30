@@ -111,6 +111,24 @@ that turns automatic updates off. The tab then keeps itself up to date.
   look for updates, install the newest or turn the switch, and nothing else.
 - `./mac updates --remove` turns it off again. It isn't on PCs set up with the USB installer yet.
 
+## Your PC's drives in Finder
+
+`./mac drives on` shows your PC's other drives in the Mac's Finder, from the Mac's next start. It installs
+Samba if it is missing, and leaves Samba's own service, which would share on your network, off.
+In the Mac, once: Finder, **Go > Connect to Server**, `smb://10.0.2.4`, **Connect**, **Guest**, and pick the
+drives. To have them at each start, add them in System Settings > General > Login Items.
+
+- **macOS can change and delete files there**, as on any drive, and what Finder deletes there is gone at once,
+  without the Trash. `./mac drives read-only` lets it only read, and `./mac drives off` ends it.
+- `./mac drives` lists what is shared: every mounted drive but the one Linux itself is on. A drive that is
+  mounted later comes with the Mac's next connection.
+- Only the Mac can reach them. No port is open on your PC, and Linux keeps the disks: macOS gets the files.
+  The Mac's own disk image is hidden, should it be on one of them.
+- From the boot menu, where no desktop mounts your drives, the "macOS" entry mounts them itself. Run
+  `./mac dualboot` again once for that. It leaves encrypted drives alone, and Windows' drives can only be
+  read there while Windows is hibernated or was shut down with its Fast Startup.
+- It needs the Mac's network on its usual setting, not Bridge.
+
 ## What it needs
 
 - Linux 7.2 or newer on an Intel Core (5th generation or later) or AMD Zen CPU, with `/dev/kvm`
@@ -137,7 +155,7 @@ Apple computers; no Apple software is included here, and what you install is you
 ## What this fork changes
 
 Every change is in this repository's git history, after upstream commit `316a703` (29 December 2026):
-the `mac` command, the app's name and icon, how games lock the mouse, and this page. (`windfall` is the
+the `mac` command and what it adds, the app's name and icon, how games lock the mouse, and this page. (`windfall` is the
 command's old name, and still works.) Upstream's own page is
 [README.md](../README.md). In a checkout, `./mac update`
 merges upstream's newer work and rebuilds; use it there instead of `reims-ctl update`. In a ready-made

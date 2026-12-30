@@ -7,7 +7,7 @@
 #
 # What it adds, and nothing else:
 #   /usr/local/lib/mac-dualboot/             the session, its sway configuration, and what was set
-#   /etc/systemd/system/macos.target         and mac-session, mac-desktop, mac-performance .service
+#   /etc/systemd/system/macos.target         and mac-session, mac-desktop, mac-performance, mac-drives .service
 #   /etc/polkit-1/rules.d/49-mac-dualboot.rules, so that macOS's Restart comes back to macOS
 #   the entry: loader/entries/macos.conf (systemd-boot), or /etc/grub.d/42_macos (GRUB)
 # It needs sway, foot, jq and Xwayland, and installs them on Arch. Part of macOS on a PC, GPL-2.0-or-later OR
@@ -16,7 +16,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); REPO=$(cd "$HERE/../.." && pwd)
 LIB=/usr/local/lib/mac-dualboot UNITS=/etc/systemd/system
 POLKIT=/etc/polkit-1/rules.d/49-mac-dualboot.rules
-UNIT_FILES=(macos.target mac-session.service mac-desktop.service mac-performance.service)
+UNIT_FILES=(macos.target mac-session.service mac-desktop.service mac-performance.service mac-drives.service)
 die() { echo "mac dualboot: $*" >&2; exit 1; }
 
 # --- as root ---------------------------------------------------------------------------------
@@ -85,6 +85,7 @@ as_root_install() { # USER HOME REPO SWAY-EXTRAS XKB
     pacman -S --needed --noconfirm sway foot jq xorg-xwayland
   fi
   install -Dm755 "$repo/os/pkg/mac-settings/mac-session" $LIB/mac-session
+  install -Dm755 "$repo/os/dualboot/mount-drives" $LIB/mount-drives
   mkdir -p $LIB/bin
   printf '#!/bin/bash\nexec bash %q "$@"\n' "$repo/mac" > $LIB/bin/mac; chmod 755 $LIB/bin/mac
   { echo "# The Mac's session (mac dualboot)."; printf '%s\n' "$extras"
@@ -97,7 +98,7 @@ Description=The Mac, full screen, without the desktop
 Requires=multi-user.target
 After=multi-user.target
 Conflicts=rescue.service rescue.target
-Wants=mac-session.service mac-performance.service
+Wants=mac-session.service mac-performance.service mac-drives.service
 AllowIsolate=yes
 X
   cat > $UNITS/mac-session.service <<X
@@ -124,6 +125,18 @@ StandardOutput=journal
 StandardError=journal
 UtmpIdentifier=tty1
 UtmpMode=user
+X
+  # The PC's drives, for Finder (mac drives). The session doesn't wait for it: a drive can be slow.
+  cat > $UNITS/mac-drives.service <<X
+[Unit]
+Description=This PC's drives, for the Mac's Finder
+After=local-fs.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# A hard disk can take a while to show up.
+ExecStartPre=-/usr/bin/udevadm settle --timeout=30
+ExecStart=$LIB/mount-drives $user
 X
   cat > $UNITS/mac-desktop.service <<X
 [Unit]
@@ -194,9 +207,10 @@ echo "This adds \"macOS\" to the menu this PC starts with. It starts your Linux 
 echo "on all your screens, and shutting macOS down turns the PC off. Your usual entry stays, and stays first."
 echo "The macOS entry asks for no Linux password: anyone who can start this PC can choose it, and open"
 echo "a terminal with your files from there."
+echo "With  mac drives  on, that entry also mounts this PC's other drives, so that Finder can show them."
 echo "It installs sway, foot, jq and Xwayland if they are missing. Undo it with:  mac dualboot --remove"
 if ((!yes)); then read -rp "Continue? [y/N] " a; [[ $a == [yY]* ]] || exit 1; fi
 sudo bash "$HERE/dualboot.sh" --root-install "$USER" "$HOME" "$REPO" "$extras" "$layout"
 rm -f "$UPDATES/mac-session"; mkdir -p "$UPDATES"
-cat "$HERE/dualboot.sh" "$REPO/os/pkg/mac-settings/"{70-mac.conf,mac-performance.service} | sha256sum | cut -d' ' -f1 > "$UPDATES/entry-sum"
+cat "$HERE/"{dualboot.sh,mount-drives} "$REPO/os/pkg/mac-settings/"{70-mac.conf,mac-performance.service} | sha256sum | cut -d' ' -f1 > "$UPDATES/entry-sum"
 echo; echo "Done. Restart the PC and choose macOS in the menu."

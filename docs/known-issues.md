@@ -486,7 +486,8 @@ reims-ctl create mac --macos 26.6.2 --offline
 
 ## A VM has no shared folder, and your network can't see it
 
-There's no folder that your host and a VM share. To copy files between them, turn on Remote Login
+There's no folder that your host and a VM share, except that this fork's `./mac drives on` shows a Linux
+PC's drives in Finder ([its page](../.github/README.md#your-pcs-drives-in-finder)). To copy files between them, turn on Remote Login
 in the guest's Sharing settings and give the VM an SSH port, which works from its next start:
 
 ```sh

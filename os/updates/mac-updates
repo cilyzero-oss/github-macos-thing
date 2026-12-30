@@ -104,7 +104,7 @@ class Updater:
     # --- the boot entry (mac dualboot) ---
 
     def entry_sum(self, repo):
-        parts = ("os/dualboot/dualboot.sh", "os/pkg/mac-settings/70-mac.conf",
+        parts = ("os/dualboot/dualboot.sh", "os/dualboot/mount-drives", "os/pkg/mac-settings/70-mac.conf",
                  "os/pkg/mac-settings/mac-performance.service")
         return hashlib.sha256(b"".join((repo / p).read_bytes() for p in parts)).hexdigest()
 

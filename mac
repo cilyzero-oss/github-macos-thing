@@ -22,6 +22,8 @@ Apple Silicon macOS on an ordinary Linux PC
   ./mac open                  open the window that manages your Macs
   ./mac status                list your Macs, and check the install
   ./mac dualboot [--remove]   add macOS to the menu the PC starts with: straight into the Mac, no desktop
+  ./mac drives [on | read-only | off]
+                              show this PC's other drives in the Mac's Finder; alone, it lists them
   ./mac update                take the newest fixes (rebuilds, or downloads the newest release)
   ./mac updates [--remove]    let updates install by themselves, with a tab for them in the Mac's System Settings
 
@@ -82,6 +84,155 @@ WHEEL=REIMS_VGPU_WINDOW_WHEEL_POINTS=${MAC_WHEEL:-${WINDFALL_WHEEL:-}}
 installed() { [[ -d ${XDG_DATA_HOME:-$HOME/.local/share}/reims-ctl/vms/$NAME ]]; }
 need() { command -v reims-ctl >/dev/null || { echo "Run  ./mac setup       first." >&2; exit 1; }; }
 
+# This PC's drives in the Mac's Finder (`mac drives`), as a file server that only the Mac can reach: QEMU
+# itself answers at 10.0.2.4 in the Mac's own network and runs `mac drives serve` for each connection, so
+# no port is open on this PC. The Mac gets files, never the disk, which Linux goes on managing.
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}/reims-ctl
+SHARED=$DATA/drives   # "on" or "read-only"; no file where it is off
+smbd() { PATH=$PATH:/usr/sbin:/usr/local/sbin type -P smbd; }
+
+# The drives, a line each: r or w, the filesystem, the name, the folder, with tabs between. Those are the
+# mounted disks other than the system's own, as far as this user may open them.
+drives() {
+  local root source at kind options name base n taken=' ' seen=' '
+  root=$(findmnt -nro SOURCE /); root=${root%%\[*}
+  while read -r source at kind options; do
+    source=$(printf %b "$source"); at=$(printf %b "$at")
+    [[ $source == /dev/* && ${source%%\[*} != "$root" && $kind != @(squashfs|overlay|swap) ]] || continue
+    case $at in
+      / | /home | /srv | /opt | /root | /boot | /boot/* | /efi | /efi/* | /usr | /usr/* | /var | /var/* | /nix | /nix/* | /etc | /etc/* | /tmp | /tmp/* | /snap/* | /home/.snapshots*) continue ;;
+      /run/media/*) ;;
+      /run/*) continue ;;
+    esac
+    # Characters that Samba's settings would read as something else.
+    if [[ $at == *[%\\\"[:cntrl:]]* || $at == *' ' ]]; then echo "left out, for its folder's name: $at" >&2; continue; fi
+    [[ -r $at && -x $at && $seen != *" $source "* ]] || continue
+    seen+="$source "
+    base=$(tr -d '<>*?|/+=;:,[]' <<<"${at##*/}"); base=${base:0:60}; base=${base:-drive}
+    case ${base,,} in global | homes | printers | print\$ | ipc\$) base+=" drive" ;; esac
+    name=$base; n=2; while [[ $taken == *"/${name,,}/"* ]]; do name="$base $n"; n=$((n + 1)); done; taken+="/${name,,}/"
+    printf '%s\t%s\t%s\t%s\n' "$([[ ,$options, == *,ro,* ]] && echo r || echo w)" "$kind" "$name" "$at"
+  done < <(findmnt -nro SOURCE,TARGET,FSTYPE,OPTIONS)
+}
+
+# The names of a Mac's own files where they are on the drive at $1: macOS must not write the disk it runs on.
+own_files() {
+  local toml vm disk file list=${XDG_CONFIG_HOME:-$HOME/.config}/reims-ctl/vms.toml
+  # reims-ctl's list has those in other folders.
+  { printf '%s\n' "$DATA"/vms/*; sed -n 's/^dir *= *["'\'']\(.*\)["'\'']$/\1/p' "$list" 2>/dev/null; } | sort -u | while read -r vm; do
+    toml=$vm/vm.toml; [[ -f $toml ]] || continue
+    vm=$(readlink -f "$vm"); disk=$(sed -n 's/^disk *= *"\(.*\)"$/\1/p' "$toml" | head -n 1)
+    [[ $disk == /* ]] || disk=$vm/$disk
+    for file in "$vm"/* "$(readlink -f "$disk")"; do
+      if [[ -f $file && $file == "$(readlink -f "$1")"/* ]]; then echo "${file##*/}"; fi
+    done
+  done | sort -u || true
+}
+
+# Samba's settings for the drives as they are now, with its working files in the folder $1. It runs as this
+# user, who is also who the Mac's files belong to. macOS asks for no password: nothing else can ask.
+drives_conf() {
+  local mode rw kind name at own user; mode=$(cat "$SHARED"); user=$(id -un)
+  cat <<X
+[global]
+server role = standalone server
+server string = This PC
+map to guest = Bad User
+guest account = $user
+server min protocol = SMB2_10
+disable netbios = yes
+load printers = no
+printing = bsd
+printcap name = /dev/null
+disable spoolss = yes
+private dir = $1
+state directory = $1
+cache directory = $1
+lock directory = $1
+pid directory = $1
+ncalrpc dir = $1/ncalrpc
+usershare path =
+log file = $1/log
+max log size = 1000
+# Linux's permissions stay as they are, whatever macOS says about a file.
+store dos attributes = no
+map archive = no
+map readonly = no
+nt acl support = no
+create mask = 0644
+directory mask = 0755
+# As Samba's vfs_fruit(8) has it for Macs.
+fruit:encoding = native
+fruit:metadata = stream
+fruit:nfs_aces = no
+fruit:posix_rename = yes
+fruit:veto_appledouble = no
+fruit:delete_empty_adfiles = yes
+X
+  while IFS=$'\t' read -r rw kind name at; do
+    printf '\n[%s]\npath = %s\nguest ok = yes\n' "$name" "$at"
+    if [[ $rw == w && $mode != read-only ]]; then echo "read only = no"; else echo "read only = yes"; fi
+    # Where the filesystem has no place for macOS's extras, macOS keeps them in files of its own.
+    case $kind in ext[234] | btrfs | xfs | f2fs | bcachefs) echo "vfs objects = catia fruit streams_xattr" ;; esac
+    own=$(own_files "$at" | tr '\n' /); if [[ $own ]]; then echo "veto files = /$own"; fi
+  done < <(drives 2>/dev/null)
+}
+
+# One connection of the Mac's, which is this program's input and output. Nothing else may be written there.
+drives_serve() {
+  local run=${XDG_RUNTIME_DIR:-$DATA}/mac-drives conf bin
+  [[ -s $SHARED ]] && bin=$(smbd) || exit 0
+  mkdir -p "$run/ncalrpc"; chmod 700 "$run"; exec 2>>"$run/log"
+  conf=$(mktemp "$run/conf.XXXXXX"); drives_conf "$run" > "$conf"; mv "$conf" "$run/smb.conf"
+  exec "$bin" -l "$run" -s "$run/smb.conf"
+}
+
+# Puts it into the Mac's settings, or takes it out, and leaves the other arguments there as they are. A Mac
+# without the network of its own that this is in (Network off, or Bridge) can't have it, and wouldn't start.
+drives_sync() {
+  local shown args rest start="-set 'netdev.net0.guestfwd=tcp:10.0.2.4:445-cmd:" new=''
+  installed && shown=$(reims-ctl show "$NAME" 2>/dev/null) || return 0
+  args=$(sed -n 's/^ *extra args  *//p' <<<"$shown"); rest=$args
+  if [[ $rest == *"$start"* ]]; then
+    rest=${args%%"$start"*}; new=${args#*"$start"}; rest+=${new#*\'}; new=''
+    rest=${rest#"${rest%%[! ]*}"}; rest=${rest%"${rest##*[! ]}"}
+  fi
+  if [[ -s $SHARED ]] && grep -qE '^ *network  *user' <<<"$shown"; then new="${start}bash $HERE/mac drives serve'"; fi
+  new=${rest:+$rest${new:+ }}$new
+  [[ $new == "$args" ]] || reims-ctl set "$NAME" --extra-args "$new" >/dev/null
+}
+
+drives_say() {
+  local rw kind name at any='' mode=off
+  if [[ -s $SHARED ]]; then mode=$(cat "$SHARED"); fi
+  echo "This PC's drives in the Mac's Finder: $mode"
+  while IFS=$'\t' read -r rw kind name at; do
+    any=1; printf '  %-20s %s%s\n' "$name" "$at" "$([[ $rw == w && $mode != read-only ]] || echo '  (the Mac can only read it)')"
+  done < <(drives)
+  [[ $any ]] || echo "  No other drive is mounted now. Open it once in your file manager, then look again."
+  if [[ $mode == off ]]; then echo "Turn it on with:  ./mac drives on"; return; fi
+  echo "In the Mac: Finder, Go, Connect to Server, smb://10.0.2.4 , then Connect as Guest."
+}
+
+drives_set() {
+  case $1 in
+    on | read-only)
+      [[ $HERE != *[[:space:]\'\"\\]* ]] || { echo "This needs a folder without spaces or quotes in its name: move $HERE" >&2; exit 1; }
+      if ! smbd >/dev/null; then
+        command -v pacman >/dev/null || { echo "Install Samba first (the package samba), then run this again." >&2; exit 1; }
+        echo "This installs Samba, the file server. Its own service, which would share on your network, stays off."
+        sudo pacman -S --needed samba
+      fi
+      mkdir -p "$DATA"; echo "$1" > "$SHARED" ;;
+    off) rm -f "$SHARED" ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  drives_sync; drives_say
+  if installed && [[ $1 != off && $(reims-ctl show "$NAME" 2>/dev/null) != *guestfwd=tcp:10.0.2.4:445* ]]; then
+    echo "This Mac can't have them: that needs its network on, and not Bridge." >&2; exit 1; fi
+  echo "It counts from the Mac's next start."
+}
+
 # A PC set up from the USB installer runs nothing but the Mac, which gets what the PC has: a CPU for
 # each core, up to 8, as reims-ctl gives any VM, and the memory and disk below.
 PACKAGED=0
@@ -139,8 +290,11 @@ case ${1:-help} in
     if ((PACKAGED)) && [[ $version == latest ]]; then rm -f "${XDG_DATA_HOME:-$HOME/.local/share}"/reims-ctl/installers/*.ipsw; fi
     reims-ctl set "$NAME" --env "$WHEEL" >/dev/null || true
     fit; exec reims-ctl start "$NAME" ${MAC_START_ARGS:-} ;;
-  start) need; reims-ctl set "$NAME" --env "$WHEEL" >/dev/null || true; fit; exec reims-ctl start "$NAME" "${@:2}" ;;
+  start) need; reims-ctl set "$NAME" --env "$WHEEL" >/dev/null || true; fit; drives_sync || true; exec reims-ctl start "$NAME" "${@:2}" ;;
   stop) need; exec reims-ctl stop "$NAME" "${@:2}" ;;
+  drives)
+    if [[ ${2:-} == serve ]]; then drives_serve; fi
+    need; if [[ ${2:-} ]]; then drives_set "$2"; else drives_say; fi ;;
   open) need; exec reims-ctl-gui ;;
   dualboot)
     need; if [[ ${2:-} != --remove ]] && ! installed; then echo "Install the Mac first:  ./mac new" >&2; exit 1; fi
