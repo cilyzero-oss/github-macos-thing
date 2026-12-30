@@ -9,12 +9,13 @@ pkgrel=1
 pkgdesc="macOS on a PC: starts a Reims OS straight into macOS"
 arch=(any)
 license=('GPL-2.0-or-later OR LGPL-3.0-or-later')
-depends=(reimsos-settings reims-vgpu foot curl jq networkmanager power-profiles-daemon)
+depends=(reimsos-settings reims-vgpu foot curl jq networkmanager power-profiles-daemon python)
 
 package() {
     local here=$startdir
     install -Dm755 "$REIMS_SRC/mac" "$pkgdir/usr/bin/mac"
     install -Dm755 "$here/mac-session" "$pkgdir/usr/lib/mac-session/mac-session"
+    install -Dm644 "$REIMS_SRC/os/drives/nfs.py" "$pkgdir/usr/lib/mac-session/nfs.py"
     install -Dm644 "$here/70-mac.conf" "$pkgdir/etc/sway/config.d/70-mac.conf"
     install -Dm644 "$here/reimsos-mac-branding.hook" "$pkgdir/usr/share/libalpm/hooks/reimsos-mac-branding.hook"
     install -Dm644 "$here/mac-performance.service" "$pkgdir/usr/lib/systemd/system/mac-performance.service"
