@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [mini-linux]
-    paths: [mini/**, os/pkg/mac-settings/**, mac, .github/workflows/mini.yml]
+    paths: [mini/**, os/pkg/mac-settings/**, os/updates/**, mac, .github/workflows/mini.yml]
 
 permissions:
   contents: read
@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 100 # the commits' subjects are the update's list of changes
       # A commit that changes only the check can name a run whose files to check, in a line of its
       # message: "Check-run: ID". That takes minutes, where compiling takes an hour.
       - name: What to check

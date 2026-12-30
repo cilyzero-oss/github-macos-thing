@@ -21,6 +21,10 @@ ln -sf /opt/reims-vgpu/bin/reims-ctl /opt/reims-vgpu/bin/reims-ctl-gui "$target/
 install -m755 "$repo/mac" "$target/usr/bin/mac"
 install -m755 "$pkg/mac-settings/mac-session" "$lib/mac-session"
 install -m644 "$pkg/mac-settings/mac-performance.service" "$target/etc/systemd/system/mac-performance.service"
+# The Mac's PC Updates tab asks this (mac-updates.service).
+install -d "$target/usr/lib/mac-updates"
+install -m755 "$repo/os/updates/mac-updates" "$target/usr/lib/mac-updates/"
+install -m644 "$repo"/os/updates/{tab.pkg,tab-version,add-tab.sh} "$target/usr/lib/mac-updates/"
 # The session's settings: the installer's (70-mac.conf), without its bar and with this system's Wi-Fi.
 # There is no XWayland here: the Mac's windows are Wayland's, and this sway takes no rule by class.
 mkdir -p "$target/etc/mac-session" "$target/etc/udev/rules.d"

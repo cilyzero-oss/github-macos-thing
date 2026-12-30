@@ -50,6 +50,9 @@ at `/boot`:
     sudo rm -rf /macos-on-a-pc /boot/mini /boot/loader/entries/macos-[0-9]*.conf /boot/loader/entries/mac-other-*.conf
     sudo mv /boot/loader/loader.conf.before-macos /boot/loader/loader.conf
 
+- **PC Updates**, a tab in the Mac's System Settings, installs newer versions by itself, or when you say
+  so; the Mac uses one from its next restart. Its installer shows up in the Mac's Finder about three
+  minutes after a start, on a disc called Files.
 - `sudo mac-update` in its terminal gets a newer version (`mac-update FILE` takes one from a file). The
   old one stays; if the new one fails to start three times, the PC goes back to it.
 - While macOS runs: Ctrl+Alt+Win, then Win+W for Wi-Fi or Win+Enter for a terminal.
