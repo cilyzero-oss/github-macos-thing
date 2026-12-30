@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- By this the tab reaches the PC: macOS asks before an app may use the local network, which 10.0.2.2
+     is, and System Settings can't be let. It takes nothing but connections on this Mac's own socket
+     file, and passes them on to the PC's port 8137. -->
+<plist version="1.0"><dict>
+<key>Label</key><string>local.macos-on-a-pc.updates</string>
+<key>ProgramArguments</key><array><string>/usr/bin/nc</string><string>10.0.2.2</string><string>8137</string></array>
+<key>UserName</key><string>nobody</string>
+<key>inetdCompatibility</key><dict><key>Wait</key><false/></dict>
+<key>Sockets</key><dict><key>Listener</key><dict>
+<key>SockPathName</key><string>/var/run/local.macos-on-a-pc.updates.sock</string>
+<key>SockPathMode</key><integer>438</integer>
+</dict></dict>
+</dict></plist>

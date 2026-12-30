@@ -1,5 +1,5 @@
 // The "PC Updates" tab of the Mac's System Settings: what os/updates/mac-updates on the PC says, and
-// its buttons. It reaches the PC through the daemon add-tab.sh adds, by that daemon's socket file.
+// its buttons. It reaches the PC through a daemon of its own (updates.plist), by that daemon's socket file.
 // Part of macOS on a PC, GPL-2.0-or-later OR LGPL-3.0-or-later.
 #import <PreferencePanes/PreferencePanes.h>
 #include <sys/socket.h>
@@ -209,9 +209,6 @@ static NSString *Ago(NSTimeInterval then) {
     if (installing) [notes addObject:@"This can take a while. It uses the PC’s spare time, and starts again next time if you turn the PC off."];
     if ([d[@"linux_step"] boolValue])
         [notes addObject:@"The macOS entry in your PC’s boot menu has an update that needs your Linux password. In Linux, run ./mac dualboot --yes in the macos-on-pc folder."];
-    NSString *mine = [self.bundle objectForInfoDictionaryKey:@"CFBundleVersion"], *theirs = Text(d, @"tab");
-    if (theirs.length && ![theirs isEqual:mine])
-        [notes addObject:@"There is a newer version of this tab. In Terminal, run: curl -s 10.0.2.2:8137/mac | sh"];
     [notes addObject:@"These are updates of what runs macOS on your PC, not of macOS itself."];
 
     _install = newer && !working && !restart.length;

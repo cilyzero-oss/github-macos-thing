@@ -598,7 +598,7 @@ package() { # PLATFORM VERSION STAGE OUT
   if [[ $platform == linux-x86_64 ]]; then
     cp "$ROOT/mac" "$root/"
     mkdir -p "$root/os/updates"
-    cp "$ROOT"/os/updates/{mac-updates,updates.sh,add-tab.sh,tab-version,tab.tgz} "$root/os/updates/"
+    cp "$ROOT"/os/updates/{mac-updates,updates.sh,add-tab.sh,tab-version,tab.pkg} "$root/os/updates/"
   fi
   cp -R "$ROOT/LICENSES" "$root/"
   cp "$ROOT/vendor/qemu/COPYING" "$ROOT/vendor/qemu/LICENSE" "$root/third-party/qemu/"

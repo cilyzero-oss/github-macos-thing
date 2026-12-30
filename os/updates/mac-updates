@@ -8,7 +8,7 @@ checkout's own remote or this repository's releases: nothing that asks can name 
 
   GET  /status    what the tab shows, as JSON
   GET  /mac       the script that adds the tab to the Mac
-  GET  /tab.tgz   the tab
+  GET  /tab.pkg   the tab's installer, and /tab-version its version
   POST /check /install /auto?on=1 /auto?on=0
 
 Part of macOS on a PC, GPL-2.0-or-later OR LGPL-3.0-or-later."""
@@ -243,6 +243,50 @@ class Updater:
             }
 
 
+class Offer:
+    """Hands the tab's installer to a Mac that hasn't the tab, on a disc in its Finder (reims-ctl
+    send), at up to three of its starts: adding it takes the Mac's password, which is its user's."""
+    AFTER, STARTS = 180, 3  # seconds from the Mac's start, by when it is mostly signed in to
+
+    def __init__(self):
+        self.had, self.offered = OWN / "tab-seen", OWN / "tab-offered"
+        self.pid = 0
+
+    def seen(self):
+        if not self.had.exists():
+            write(self.had, "")
+
+    def step(self):
+        file = DATA / "vms" / VM / "qemu.pid"
+        try:
+            pid, age = int(file.read_text()), time.time() - file.stat().st_mtime
+        except (OSError, ValueError):
+            return
+        if self.had.exists() or pid == self.pid or age < self.AFTER or not Path(f"/proc/{pid}").exists():
+            return
+        # Kept with the Mac's process, so that a new one of this service doesn't offer it again.
+        before = self.offered.read_text().split() if self.offered.exists() else []
+        self.pid = pid
+        if str(pid) in before or len(before) >= self.STARTS:
+            return
+        disc = OWN / "Add PC Updates.pkg"
+        OWN.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(HERE / "tab.pkg", disc)
+        p = subprocess.run([shutil.which("reims-ctl") or "reims-ctl", "send", VM, str(disc)], check=False,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+        print("mac-updates:", (p.stdout + p.stderr).strip(), flush=True)
+        if p.returncode == 0:
+            write(self.offered, " ".join([*before, str(pid)]))
+
+    def run(self):
+        while True:
+            try:
+                self.step()
+            except (OSError, subprocess.SubprocessError) as e:
+                print("mac-updates: the tab was not offered:", e, flush=True)
+            time.sleep(30)
+
+
 def tab_version():
     try:
         return (HERE / "tab-version").read_text().strip()
@@ -269,9 +313,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.ours():
             return self.answer(403, "{}")
+        # Only the Mac calls the PC that, and only a tab that is there asks for these.
+        if self.path in ("/status", "/tab-version") and self.headers["Host"].startswith("10.0.2.2:"):
+            self.server.offer.seen()
         if self.path == "/status":
             return self.answer(200, json.dumps(self.server.updater.status()))
-        files = {"/mac": ("add-tab.sh", "text/plain"), "/tab.tgz": ("tab.tgz", "application/gzip")}
+        files = {"/mac": ("add-tab.sh", "text/plain"), "/tab-version": ("tab-version", "text/plain"),
+                 "/tab.pkg": ("tab.pkg", "application/octet-stream")}
         if self.path in files:
             name, kind = files[self.path]
             return self.answer(200, (HERE / name).read_bytes(), kind)
@@ -297,7 +345,8 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     server.daemon_threads = True
-    server.updater = Updater()
+    server.updater, server.offer = Updater(), Offer()
+    threading.Thread(target=server.offer.run, daemon=True).start()
     threading.Thread(target=server.updater.run, daemon=True).start()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     print(f"mac-updates: on 127.0.0.1:{PORT}, updates {'install by themselves' if server.updater.auto() else 'wait for you'}", flush=True)

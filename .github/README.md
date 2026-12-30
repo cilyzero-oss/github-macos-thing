@@ -95,9 +95,12 @@ From then on your PC looks for a new version of this repository every six hours 
 In a checkout that compiles it, on a third of the CPU's cores and only in their spare time while the Mac runs. The
 Mac uses it from its next start.
 
-The command prints one more line, to run in the Mac's Terminal. It adds a **PC Updates** tab at the end of the
-Mac's System Settings, with what's new, a button to update now, and the switch that turns automatic updates off.
+It also hands the Mac an installer. Sign in to the Mac, and about three minutes after its start a disc called
+Files shows up in its Finder. Open **Add PC Updates** on it and enter the Mac's password. That adds a **PC
+Updates** tab at the end of the Mac's System Settings, with what's new, a button to update now, and the switch
+that turns automatic updates off. The tab then keeps itself up to date.
 
+- The Mac takes newer versions of the tab from your PC, as root, over the virtual network between the two.
 - It is about what runs macOS on your PC. macOS itself can't update inside a VM: shut the Mac down and run
   `reims-ctl upgrade` in Linux for that.
 - An update that changes the macOS entry in the boot menu may need `./mac dualboot --yes` once in Linux. The

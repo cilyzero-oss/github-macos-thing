@@ -1,10 +1,10 @@
 #!/bin/bash
-# Builds the tab on a Mac, with Xcode's command line tools: os/updates/pane/build.sh OUT.tgz
-# os/updates/tab.tgz is its result, which the Mac's add-tab.sh installs.
+# Builds the tab on a Mac, with Xcode's command line tools: os/updates/pane/build.sh OUT.pkg
+# os/updates/tab.pkg is its result, an installer for the tab and its two daemons.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-b="$tmp/PC Updates.prefPane"
+root=$tmp/root b="$tmp/root/Library/PreferencePanes/PC Updates.prefPane"
 mkdir -p "$b/Contents/MacOS" "$b/Contents/Resources"
 flags=(-fobjc-arc -Os -Wall -Wextra -Wno-unused-parameter -mmacosx-version-min=14.0)
 clang "${flags[@]}" -framework AppKit -o "$tmp/icon" "$HERE/icon.m"
@@ -14,4 +14,26 @@ clang "${flags[@]}" -arch arm64 -arch arm64e -bundle -framework AppKit -framewor
 sed "s/@VERSION@/$(cat "$HERE/../tab-version")/" "$HERE/Info.plist" > "$b/Contents/Info.plist"
 plutil -lint -s "$b/Contents/Info.plist"
 codesign --force --sign - "$b"
-COPYFILE_DISABLE=1 tar --no-mac-metadata --uid 0 --gid 0 -czf "$1" -C "$tmp" "PC Updates.prefPane"
+mkdir -p "$root/Library/LaunchDaemons" "$root/Library/Application Support/PC Updates"
+for d in updates renew; do
+  plutil -lint -s "$HERE/$d.plist"; install -m 644 "$HERE/$d.plist" "$root/Library/LaunchDaemons/local.macos-on-a-pc.$d.plist"
+done
+install -m 755 "$HERE/renew" "$root/Library/Application Support/PC Updates/renew"
+mkdir "$tmp/scripts"; install -m 755 "$HERE/scripts/postinstall" "$tmp/scripts/"
+# The installer would else put the tab wherever this Mac has a copy of it.
+pkgbuild --analyze --root "$root" "$tmp/parts.plist"
+plutil -replace 0.BundleIsRelocatable -bool NO "$tmp/parts.plist"
+pkgbuild --root "$root" --component-plist "$tmp/parts.plist" --scripts "$tmp/scripts" --ownership recommended \
+  --identifier local.macos-on-a-pc.updates --version "$(cat "$HERE/../tab-version")" --install-location / "$tmp/part.pkg"
+cat > "$tmp/dist.xml" <<X
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>PC Updates</title>
+  <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+  <choices-outline><line choice="tab"/></choices-outline>
+  <choice id="tab" title="PC Updates"><pkg-ref id="local.macos-on-a-pc.updates"/></choice>
+  <pkg-ref id="local.macos-on-a-pc.updates">part.pkg</pkg-ref>
+</installer-gui-script>
+X
+productbuild --distribution "$tmp/dist.xml" --package-path "$tmp" "$1"

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Starts the tab's two daemons. The one that renews the tab may be what runs this, so it is left alone
+# where it is there: it reads its script anew each time.
+d=/Library/LaunchDaemons l=local.macos-on-a-pc
+launchctl bootout "system/$l.updates" 2>/dev/null
+for _ in 1 2 3 4 5; do launchctl bootstrap system "$d/$l.updates.plist" 2>/dev/null && break; sleep 1; done
+launchctl print "system/$l.renew" >/dev/null 2>&1 || launchctl bootstrap system "$d/$l.renew.plist"
+# Tells the PC that the tab is here, so that it stops offering it.
+curl -fsS --max-time 5 http://10.0.2.2:8137/tab-version >/dev/null 2>&1
+exit 0
