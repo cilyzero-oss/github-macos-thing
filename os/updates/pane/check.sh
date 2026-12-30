@@ -52,7 +52,7 @@ int main(int c, char **v) { // at a share of the screen's width and height
 }
 X
 clang -framework AppKit -o /tmp/press /tmp/press.m
-/tmp/press 0.839 0.203; sleep 2; /tmp/press 0.861 0.293
+/tmp/press 0.86 0.203; sleep 2; /tmp/press 0.861 0.293; /tmp/press 0.914 0.293 # the switch on macOS 26, and on 27
 sleep 2; echo "asked:"; cat /tmp/asked || true
 state '{"phase": "installing", "newer": true, "line": "Compiling reims-vgpu v0.1.0", "changes": ["Try a mouse lock after a tap of Shift, for Roblox'"'"'s Shift Lock"]}'
 picture 3-installing
