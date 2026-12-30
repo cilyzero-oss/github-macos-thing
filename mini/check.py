@@ -8,12 +8,13 @@ summary.txt. It answers the installer's questions with keys, and looks inside th
 on the serial console, which systemd.debug_shell opens: the check adds that to its copies of the boot
 entries. The virtual machine has no graphics card that macOS could use, so it stops where macOS
 would be downloaded. Steps: install, start, keep, update, fallback, on a whole disk; folder and folder_start,
-in a folder of another system's partition; beside, next to it in space of its own; menu, the start menu that gives; kinds, the other file systems (all, in that order).
+in a folder of another system's partition; beside, next to it in space of its own; menu, the start menu that gives; again,
+the stick's update of it; wifi, networks that are only pretended; kinds, the other file systems (all, in that order).
 """
 import glob, json, os, re, shutil, socket, subprocess, sys, tarfile, threading, time, http.server, functools
 
 images, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
-steps = sys.argv[3:] or ["install", "start", "keep", "update", "fallback", "folder", "folder_start", "beside", "menu", "kinds"]
+steps = sys.argv[3:] or ["install", "start", "keep", "update", "fallback", "folder", "folder_start", "beside", "menu", "again", "wifi", "kinds"]
 os.makedirs(out, exist_ok=True)
 stick0, = glob.glob(images + "/macos-pc-mini-*.img")
 tar, = glob.glob(images + "/macos-pc-mini-*.tar")
@@ -196,10 +197,11 @@ def answer(vm, *lines):
         vm.type(line + "\n"); time.sleep(3 * slow)
 
 
-def finish(vm):
+def finish(vm, firmware=True):
     ok = vm.until("test -e /run/mac-install.done", 240); vm.shot(vm.name + "-done")
     check("it installs", ok, "" if ok else vm.sh("tail -n 12 /tmp/install.log")[0])
-    check("the firmware has its entry", "macOS on a PC" in vm.sh("efibootmgr")[0])
+    if firmware:
+        check("the firmware has its entry", "macOS on a PC" in vm.sh("efibootmgr")[0])
 
 
 def install():
@@ -404,6 +406,38 @@ def menu(image=shared, name="shared"):
 
     open_shell(image)
     vm = VM(name + "-start", image); session(vm); vm.off()
+
+
+def again(image=shared):
+    """The stick updates what beside left: the version from before stays, and so do the files."""
+    old = "20200101.0000"
+    vm = VM("again-before", image); check("it starts", vm.up()); vm.sh("su mac -c 'echo kept > ~/kept'")
+    vm.sh(f"mv /efi/mini/{version} /efi/mini/{old}; cd /efi/loader/entries; sed 's/{version}/{old}/g' macos-{version}.conf > macos-{old}.conf; rm macos-{version}.conf; sync"); vm.off()
+    vm = installer("again", image); before = vm.sh("sfdisk -d /dev/vda")[0]
+    answer(vm, "anyway"); vm.shot("again-2-how"); answer(vm, "4"); finish(vm, firmware=False)
+    check("no partition has changed", vm.sh("sfdisk -d /dev/vda")[0] == before)
+    vm.off(); open_shell(image)
+    vm = VM("again-after", image); session(vm)
+    check("it is this version, and the files are kept", vm.sh(f"grep -q mini.version={version} /proc/cmdline && grep kept /home/mac/kept && ls -d /efi/mini/{old}")[1] == 0)
+    vm.off()
+
+
+def wifi():
+    """Joins networks that the kernel only pretends (mac80211_hwsim), with iwd as their access points."""
+    vm = installer("wifi")
+    vm.sh("modprobe mac80211_hwsim radios=4; sleep 5; for n in 1 2 3; do iwctl device wlan$n set-property Mode ap; done; sleep 2", 90)
+    names = ["Plain-1234", "Two  spaces 5G", "Kávé & \"Tea\""]
+    for n, name in enumerate(names):
+        vm.sh(f"iwctl ap wlan{n + 1} start '{name}' 'pass word {n}'; sleep 1")
+    for n, name in enumerate(names):
+        listed = vm.sh("printf 'q\\n' | TERM=dumb mac-wifi", 90)[0]
+        m = re.search(r"^ +(\d+)  " + re.escape(name) + r"$", listed, re.M)
+        check(f"the list has: {name}", m is not None, "" if m else listed[-300:])
+        if m:
+            text, status = vm.sh(f"printf '%s\\n' {m[1]} 'wrong password' x {m[1]} 'pass word {n}' > /tmp/keys; timeout 200 mac-wifi < /tmp/keys", 230)
+            state = vm.sh("iwctl station wlan0 show | grep -E 'State|Connected network'")[0]
+            check(f"it joins it, after a wrong password: {name}", " connected" in state and name in state, state + text[-200:])
+    vm.off()
 
 
 def kinds():

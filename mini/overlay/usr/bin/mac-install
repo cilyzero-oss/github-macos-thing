@@ -331,6 +331,103 @@ pick() { # what it asks, then the choices: sets picked to a choice's index
   picked=$((10#$n - 1))
 }
 
+doing=() stage=/run/mac-install/stage gauge=
+# How far a step is, for the screen: PERCENT TEXT, from what its programs write.
+gauge_copy() { local n; n=$(cat $stage.copy 2>/dev/null); [[ ! $n ]] || echo "$(($(stat -c %s "${n#* }"/* 2>/dev/null | awk '{ n += $1 } END { print n + 0 }') * 100 / ${n%% *})) Copying"; }
+gauge_check() { gauge_shrink | sed 's/ Part.*/ Checking/'; }
+gauge_shrink() {
+  if [[ -s $stage.resize ]]; then
+    # resize2fs draws a bar of 40 X's for each part of its work.
+    awk '/^Begin pass/ { pass = $3; x = 0; next } { x += gsub(/X/, "") }
+      END { if (pass) printf "%d %s\n", x * 100 / 40, pass == 2 ? "Part 2 of 4: moving files out of the way" : pass == 3 ? "Part 3 of 4: noting where they are now" : "Part 4 of 4: finishing" }' $stage.resize
+  elif [[ -s $stage.check ]]; then
+    tail -n 1 $stage.check | awk 'NF >= 3 && $3 { p = $2 / $3; printf "%d Part 1 of 4: checking the files first\n", $1 == 1 ? 70 * p : 70 + ($1 - 2 + p) * 7.5 }'
+  fi
+}
+minutes() { if (($1 < 60)); then echo "$1 s"; else echo "$(($1 / 60)) min $(($1 % 60)) s"; fi; }
+# Draws how far the step is until it is ended: a bar, or something that moves where nothing is known.
+meter() {
+  local i=0 p='' text='' was='' began=$SECONDS w=$((width - 10)) n row left_=''
+  trap - INT QUIT TSTP EXIT
+  while sleep 0.2; do
+    if [[ $gauge ]] && ((i % 5 == 0)); then
+      p='' text=; read -r p text < <($gauge); [[ $p =~ ^[0-9]+$ ]] || p=
+      [[ ! $p ]] || ((p <= 100)) || p=100
+      [[ $text == "$was" ]] || { was=$text began=$SECONDS; }
+      left_=; [[ ! $p ]] || ((p < 5 || SECONDS - began < 10)) || left_=", about $(minutes $(((SECONDS - began) * (100 - p) / p))) left in this part"
+    fi
+    if [[ $p ]]; then
+      n=$((w * p / 100)); printf -v row '%*s' $n ''; row=${row// /█}; printf -v text_ '%*s' $((w - n)) ''; row+="${text_// /░} $(printf '%3d%%' "$p")"
+    else
+      n=$((i % (2 * (w - 3)))); ((n <= w - 3)) || n=$((2 * (w - 3) - n))
+      printf -v row '%*s' $n ''; printf -v text_ '%*s' $((w - 3 - n)) ''; row="${row// /░}███${text_// /░}     "
+    fi
+    at $((next + 1)) $((left + 2)); box; n="${text:+$text. }$(minutes $SECONDS)$left_"; printf '%-*s' $((width - 4)) "${n:0:width-4}"
+    at $((next + 2)) $((left + 2)); printf '%s' "$row"
+    i=$((i + 1))
+  done
+}
+step() {
+  local what=$1 busy='' ok said; shift
+  gauge=; case $1 in shrink) gauge=gauge_shrink ;; copy | copy_folder | copy_update) gauge=gauge_copy ;; check_folder) gauge=gauge_check ;; esac
+  if [[ $tui ]]; then
+    title "Installing"; [[ $1 != shrink ]] || { title "DON'T TURN THE PC OFF"; tone=41; }
+    say "${doing[@]/#/ √ }" " ► $what" ""
+    if [[ $1 == shrink ]]; then say "TURNING THE PC OFF NOW CAN DESTROY YOUR FILES. It is still working for as long as the time below goes on."
+    else say "Leave the PC on until this is done."; fi
+    paint "Don't turn the PC off" 4; doing+=("$what")
+    SECONDS=0; meter & busy=$!
+  else printf '\n%s\n' "$what"; fi
+  "$@" >>/tmp/install.log 2>&1; ok=$?
+  [[ ! $busy ]] || { kill $busy; wait $busy; }
+  ((ok)) || return 0
+  mapfile -t said < <(tail -n 12 /tmp/install.log)
+  title "That step failed"; tone=41
+  say "$what" "" "${said[@]}" "" "macOS is not set up."; quit
+}
+
+# The boot partitions that have this system, whether with partitions of its own or in a folder.
+have=()
+installed() {
+  local d p
+  for d in "${disks[@]}"; do for p in $(parts "$d"); do
+    [[ $(get PARTTYPE "$p") == c12a7328-f81f-11d2-ba4b-00a0c93ec93b ]] && mount -t vfat -o ro "$p" $other 2>/dev/null || continue
+    [[ ! -s $other/mini/data ]] || have+=("$p")
+    umount $other
+  done; done
+}
+# Puts this stick's version beside the newest that is there, as mac-update does.
+update() {
+  local p texts=()
+  for p in "${have[@]}"; do texts+=("The one that starts from ${p#/dev/}"); done
+  title "Update"; picked=0; ((${#have[@]} == 1)) || pick "Which one" "${texts[@]}"
+  boot=${have[$picked]}
+  trap '' INT QUIT TSTP; wrote=1
+  step "Copying the system..." copy_update
+  : > /run/mac-install.done; trap - EXIT
+  title "Done"; say "Take the stick out, then press Enter to restart the PC." "" "It has the new version now. macOS and all files are as they were."
+  [[ ! $tui ]] || paint "Enter: restart the PC" 0
+  read -r _; systemctl reboot; sleep infinity
+}
+copy_update() {
+  local version uuid dir='' at=/run/mac-install e to old keep
+  version=$(cat $SRC/installer); mkdir -p $at/{efi,data}; e=$at/efi; mount "$boot" $e || return 1
+  uuid=$(cat $e/mini/data); [[ ! -s $e/mini/folder ]] || dir=$(cat $e/mini/folder)
+  to=$e/mini; if [[ $dir ]]; then mount -t ext4 "$(blkid -U "$uuid")" $at/data || return 1; to=$at/data/$dir/system; fi
+  # The newest other one stays, for where this one doesn't start.
+  keep=$(cd $e/mini && ls -d [0-9]* 2>/dev/null | grep -vxF "$version" | tail -n 1)
+  for old in $e/mini/[0-9]*; do
+    old=${old##*/}; [[ $old != "$keep" ]] || continue
+    rm -rf "${e:?}/mini/$old" "${to:?}/$old" $e/loader/entries/macos-"$old".conf $e/loader/entries/macos-"$old"+*.conf
+  done
+  mkdir -p "$to/$version" "$e/mini/$version" || return 1
+  echo "$(stat -c %s $SRC/"$version"/* | awk '{ n += $1 } END { print n }') $to/$version" >$stage.copy
+  cp $SRC/"$version"/* "$to/$version/" && sync && (cd "$to/$version" && sha256sum -c SHA256SUMS) || return 1
+  if [[ $dir ]]; then mv "$to/$version"/{linux,initrd} "$e/mini/$version/" || return 1; fi
+  mac-update --entry "$version" "$uuid" "$dir" >"$e/loader/entries/macos-$version+3.conf" || return 1
+  sync; [[ ! $dir ]] || umount $at/data; umount $e
+}
+
 # The disks that have this system already, and those that are large enough for it.
 again=() whole=()
 for d in "${disks[@]}"; do
@@ -342,7 +439,15 @@ title "This PC's disks"; for d in "${disks[@]}"; do show "$d"; done
 hows=("Next to what is on this PC. The other systems and their files stay, and you choose at each start."
   "On a whole disk. EVERYTHING on that disk is deleted.")
 ((! ${#again[@]})) || hows+=("Again, where macOS is now. That macOS and its files are deleted, and nothing else.")
+installed
+if ((${#have[@]})); then
+  ((${#again[@]})) || hows+=("")
+  hows+=("Update the Linux under macOS. macOS and all files are kept, and nothing is resized.")
+  # Without a macOS in partitions of its own there is no third way, and its number isn't shown.
+  [[ ${hows[2]} ]] || hows=("${hows[@]:0:2}" "${hows[3]}")
+fi
 pick "How should macOS be installed" "${hows[@]}"; how=$((picked + 1))
+[[ ${hows[$picked]} != Update* ]] || update
 from='' start='' new='' folder=''
 case $how in
   1)
@@ -428,60 +533,6 @@ fi
 
 # --- From here on it writes, and Ctrl+C doesn't end it halfway.
 trap '' INT QUIT TSTP; wrote=1
-doing=() stage=/run/mac-install/stage gauge=
-# How far a step is, for the screen: PERCENT TEXT, from what its programs write.
-gauge_copy() { local n; n=$(cat $stage.copy 2>/dev/null); [[ ! $n ]] || echo "$(($(stat -c %s "${n#* }"/* 2>/dev/null | awk '{ n += $1 } END { print n + 0 }') * 100 / ${n%% *})) Copying"; }
-gauge_check() { gauge_shrink | sed 's/ Part.*/ Checking/'; }
-gauge_shrink() {
-  if [[ -s $stage.resize ]]; then
-    # resize2fs draws a bar of 40 X's for each part of its work.
-    awk '/^Begin pass/ { pass = $3; x = 0; next } { x += gsub(/X/, "") }
-      END { if (pass) printf "%d %s\n", x * 100 / 40, pass == 2 ? "Part 2 of 4: moving files out of the way" : pass == 3 ? "Part 3 of 4: noting where they are now" : "Part 4 of 4: finishing" }' $stage.resize
-  elif [[ -s $stage.check ]]; then
-    tail -n 1 $stage.check | awk 'NF >= 3 && $3 { p = $2 / $3; printf "%d Part 1 of 4: checking the files first\n", $1 == 1 ? 70 * p : 70 + ($1 - 2 + p) * 7.5 }'
-  fi
-}
-minutes() { if (($1 < 60)); then echo "$1 s"; else echo "$(($1 / 60)) min $(($1 % 60)) s"; fi; }
-# Draws how far the step is until it is ended: a bar, or something that moves where nothing is known.
-meter() {
-  local i=0 p='' text='' was='' began=$SECONDS w=$((width - 10)) n row left_=''
-  trap - INT QUIT TSTP EXIT
-  while sleep 0.2; do
-    if [[ $gauge ]] && ((i % 5 == 0)); then
-      p='' text=; read -r p text < <($gauge); [[ $p =~ ^[0-9]+$ ]] || p=
-      [[ ! $p ]] || ((p <= 100)) || p=100
-      [[ $text == "$was" ]] || { was=$text began=$SECONDS; }
-      left_=; [[ ! $p ]] || ((p < 5 || SECONDS - began < 10)) || left_=", about $(minutes $(((SECONDS - began) * (100 - p) / p))) left in this part"
-    fi
-    if [[ $p ]]; then
-      n=$((w * p / 100)); printf -v row '%*s' $n ''; row=${row// /█}; printf -v text_ '%*s' $((w - n)) ''; row+="${text_// /░} $(printf '%3d%%' "$p")"
-    else
-      n=$((i % (2 * (w - 3)))); ((n <= w - 3)) || n=$((2 * (w - 3) - n))
-      printf -v row '%*s' $n ''; printf -v text_ '%*s' $((w - 3 - n)) ''; row="${row// /░}███${text_// /░}     "
-    fi
-    at $((next + 1)) $((left + 2)); box; n="${text:+$text. }$(minutes $SECONDS)$left_"; printf '%-*s' $((width - 4)) "${n:0:width-4}"
-    at $((next + 2)) $((left + 2)); printf '%s' "$row"
-    i=$((i + 1))
-  done
-}
-step() {
-  local what=$1 busy='' ok said; shift
-  gauge=; case $1 in shrink) gauge=gauge_shrink ;; copy | copy_folder) gauge=gauge_copy ;; check_folder) gauge=gauge_check ;; esac
-  if [[ $tui ]]; then
-    title "Installing"; [[ $1 != shrink ]] || { title "DON'T TURN THE PC OFF"; tone=41; }
-    say "${doing[@]/#/ √ }" " ► $what" ""
-    if [[ $1 == shrink ]]; then say "TURNING THE PC OFF NOW CAN DESTROY YOUR FILES. It is still working for as long as the time below goes on."
-    else say "Leave the PC on until this is done."; fi
-    paint "Don't turn the PC off" 4; doing+=("$what")
-    SECONDS=0; meter & busy=$!
-  else printf '\n%s\n' "$what"; fi
-  "$@" >>/tmp/install.log 2>&1; ok=$?
-  [[ ! $busy ]] || { kill $busy; wait $busy; }
-  ((ok)) || return 0
-  mapfile -t said < <(tail -n 12 /tmp/install.log)
-  title "That step failed"; tone=41
-  say "$what" "" "${said[@]}" "" "macOS is not set up."; quit
-}
 boot='' data=''
 uuids() { read -r b </proc/sys/kernel/random/uuid; read -r d </proc/sys/kernel/random/uuid; }
 made() { udevadm settle; boot=/dev/disk/by-partuuid/$b data=/dev/disk/by-partuuid/$d; [[ -b $boot && -b $data ]]; }
