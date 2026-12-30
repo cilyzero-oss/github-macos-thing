@@ -4,7 +4,7 @@
 # GitHub's Macs: it changes the Mac it runs on.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); out=$(cd "$1" && pwd); d="/Library/Application Support/PC Updates/drives"
-bad=0; ok() { local what=$1; shift; if "$@" >/tmp/said 2>&1; then echo "ok    $what"; else echo "FAIL  $what: $(tail -c 300 /tmp/said)"; bad=1; fi; }
+bad=0; ok() { local what=$1; shift; if perl -e 'alarm 120; exec @ARGV' "$@" >/tmp/said 2>&1; then echo "ok    $what"; else echo "FAIL  $what: $(tail -c 300 /tmp/said)"; bad=1; fi; }
 ok "loaded, and quiet with no drives" sh -c 'sudo launchctl print system/local.macos-on-a-pc.drives | tee /dev/stderr | grep -q "last exit code = 0" && ! mount | grep nfs'
 mkdir -p ~/pc/hdd/sources ~/pc/stick; echo 'int main(){}' > ~/pc/hdd/sources/main.c; echo szia > ~/pc/hdd/árvíztűrő.txt; ln -s sources/main.c ~/pc/hdd/link
 printf 'w\text4\thdd\t%s\nr\texfat\tMy Stick\t%s\n' ~/pc/hdd ~/pc/stick > /tmp/drives
@@ -29,7 +29,20 @@ S
 PY=$(python3 -c 'import sys; print(sys.executable)')
 printf '#!/bin/sh\nexec "%s" /tmp/serve.py 2>>/tmp/serve.log\n' "$PY" > /tmp/serve; chmod +x /tmp/serve
 sudo ifconfig lo0 alias 10.0.2.4; sudo rm -f /var/run/rpcbind.sock
-for p in 2049 111; do sudo "$(command -v socat)" TCP-LISTEN:$p,bind=10.0.2.4,reuseaddr,fork "EXEC:/usr/bin/sudo -u $USER /tmp/serve,nofork" & done; sleep 2
+cat > /tmp/listen.py <<'S'
+import os, signal, socket, sys
+signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("10.0.2.4", int(sys.argv[1]))); s.listen(64)
+while True:
+    c = s.accept()[0]
+    if os.fork() == 0:
+        signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+        os.dup2(c.fileno(), 0); os.dup2(c.fileno(), 1); os.setsid()
+        os.initgroups(sys.argv[2], int(sys.argv[4])); os.setgid(int(sys.argv[4])); os.setuid(int(sys.argv[3]))
+        os.execv("/tmp/serve", ["serve"])
+    c.close()
+S
+for p in 2049 111; do sudo "$PY" /tmp/listen.py $p "$USER" "$(id -u)" "$(id -g)" & done; sleep 2
 curl -s http://10.0.2.4:2049/drives
 echo "== by itself"; sudo env PC_UPDATES_TEST=1 sh -x "$d" 2>/tmp/x || true; tail -5 /tmp/x; mount | grep nfs; M=/Volumes/hdd
 ok "hdd is there" test -f $M/sources/main.c; ok "a name with a space" test -d "/Volumes/My Stick"
@@ -42,15 +55,16 @@ ok "sqlite" python3 -c "import sqlite3; c=sqlite3.connect('$M/t.db'); c.execute(
 ok "git" sh -c "cd $M && git init -q repo && cd repo && cp -R $HERE . && git add . && git -c user.name=a -c user.email=a@b commit -qm x && git fsck"
 ok "read only" sh -c "! touch '/Volumes/My Stick/x'"
 ok "a folder of 2000, deleted" sh -c "mkdir $M/many && cd $M/many && python3 -c 'for i in range(2000): open(f\"f{i}\",\"w\").close()' && [ \$(ls | wc -l) = 2000 ] && cd .. && rm -rf many && [ ! -e ~/pc/hdd/many ]"
-head -c 1000000000 /dev/urandom > /tmp/big; echo "== 1 GB there"; time cp /tmp/big $M/big; ok "it arrived whole" cmp /tmp/big ~/pc/hdd/big
+head -c 1000000000 /dev/urandom > /tmp/big; echo "== 1 GB there"; time perl -e 'alarm 180; exec @ARGV' cp /tmp/big $M/big; ok "it arrived whole" cmp /tmp/big ~/pc/hdd/big
 sudo purge; echo "== the first MB of it"; time head -c 1000000 $M/big >/dev/null; echo "== and back"; time cat $M/big >/dev/null; ok "it came back whole" cmp $M/big /tmp/big
 f() { perl -e 'alarm 30; exec @ARGV' osascript -e "tell application \"Finder\" to $1"; }
 killall 'System Settings' 2>/dev/null; sleep 3; f activate; f 'get name of every disk'; f "open (POSIX file \"$M\" as alias)"; sleep 5; screencapture -x "$out/6-drives.png"
-ok "copy in Finder" f "duplicate (POSIX file \"$HERE/nfs.py\" as alias) to (POSIX file \"$M/sources\" as alias)"; ok "it is there" cmp "$HERE/nfs.py" ~/pc/hdd/sources/nfs.py
+said() { local what=$1; shift; if "$@" >/tmp/said 2>&1; then echo "ok    $what"; else echo "FAIL  $what: $(tail -c 300 /tmp/said)"; bad=1; fi; }
+said "copy in Finder" f "duplicate (POSIX file \"$HERE/nfs.py\" as alias) to (POSIX file \"$M/sources\" as alias)"; ok "it is there" cmp "$HERE/nfs.py" ~/pc/hdd/sources/nfs.py
 echo "== ejected"; f 'eject disk "hdd"'; sleep 2; ok "ejected" test ! -e $M/sources; sudo env PC_UPDATES_TEST=1 sh "$d"; ok "stays away" test ! -e $M/sources
 echo "== pulled out"; ok "the other is still there" sh -c 'mount | grep -q "My Stick"'; : > /tmp/drives; sudo env PC_UPDATES_TEST=1 sh "$d"; ok "gone with the PC's" sh -c '! mount | grep nfs'; ls /Volumes
 printf 'w\text4\thdd\t%s\n' ~/pc/hdd > /tmp/drives; sudo env PC_UPDATES_TEST=1 sh "$d"; ok "plugged in again" test -d $M/sources
 umount $M
 echo "== by hand"; ok "by hand" perl -e 'alarm 40; exec @ARGV' osascript -e 'mount volume "nfs://10.0.2.4/hdd"'; mount | grep nfs; perl -e 'alarm 20; exec @ARGV' osascript -e 'tell application "Finder" to open location "nfs://10.0.2.4/hdd"'; sleep 6; screencapture -x "$out/7-by-hand.png"
 sudo launchctl print system/local.macos-on-a-pc.drives | grep -E 'state|last exit|runs'
-echo "== the server said"; tail -20 /tmp/serve.log; sudo pkill socat; exit $bad
+echo "== the server said"; tail -20 /tmp/serve.log; sudo pkill -f /tmp/listen.py; exit $bad

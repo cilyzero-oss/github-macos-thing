@@ -15,7 +15,7 @@ jobs:
           sudo install -m 755 os/updates/pane/drives "$d/drives"
           sudo install -m 644 os/updates/pane/drives.plist /Library/LaunchDaemons/local.macos-on-a-pc.drives.plist
           sudo launchctl bootstrap system /Library/LaunchDaemons/local.macos-on-a-pc.drives.plist; sleep 3
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install -q socat && os/drives/check-mac.sh out
+          os/drives/check-mac.sh out
       - name: Pictures
         if: ${{ !cancelled() }}
         run: |

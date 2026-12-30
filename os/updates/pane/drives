@@ -24,7 +24,7 @@ printf '%s\n' "$names" | while IFS= read -r name; do
   mkdir -p "$at" && chown "$user" "$at" || continue
   # Its locks are the Mac's own, as nothing else in the Mac's reach has the drive; what Linux changes shows
   # up within seconds.
-  if sudo -u "$user" mount_nfs -o "vers=3,tcp,port=$PORT,mountport=$PORT,locallocks,noresvport,nfc,nodev,nosuid,acregmax=5,acdirmax=5,deadtimeout=120" "$PC:/$name" "$at"
+  if sudo -u "$user" mount_nfs -o "vers=3,tcp,port=$PORT,mountport=$PORT,locallocks,noresvport,intr,nfc,nodev,nosuid,acregmax=5,acdirmax=5,deadtimeout=120" "$PC:/$name" "$at"
   then : > "$seen/$name"; else rmdir "$at"; fi
 done
 
