@@ -34,3 +34,11 @@ jobs:
           name: tab-${{ matrix.mac }}
           path: out/
           retention-days: 7
+      # Also in the log, for where the run's files can't be downloaded.
+      - name: The files as text
+        if: ${{ !cancelled() }}
+        run: |
+          cd out
+          for f in *.png; do sips -s format jpeg -s formatOptions 60 --resampleWidth 1100 "$f" --out "/tmp/${f%.png}.jpg" >/dev/null; done
+          cp tab.tgz log.txt /tmp/
+          for f in /tmp/[0-9]-*.jpg /tmp/tab.tgz /tmp/log.txt; do echo "FILE ${f##*/}"; base64 -b 900 -i "$f"; echo "END"; done

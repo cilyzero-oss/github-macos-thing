@@ -28,7 +28,7 @@ X
 mv /tmp/status.new /tmp/status; }
 state '{}'
 python3 /tmp/pc.py "$HERE/.." & pc=$!
-trap 'kill $pc' EXIT
+trap 'kill $pc 2>/dev/null || true' EXIT
 sleep 1
 curl -s 10.0.2.2:8137/mac | sh
 # The daemon passes a request on.
