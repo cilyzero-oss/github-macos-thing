@@ -355,6 +355,8 @@ def folder_start():
     check("the old Mac is gone, the other files are there", vm.sh("mount -o ro /dev/vda2 /mnt; test ! -e /mnt/macos-on-a-pc/home/mac/kept; s=$?; umount /mnt; (exit $s)")[1] == 0 and vm.sh(SAME.format("/dev/vda2"), 240)[1] == 0)
     vm.off(); open_shell(folder_disk)
     vm = VM("folder-again-start", folder_disk); session(vm); vm.off()
+    # There is no macOS in partitions of its own here, so the update is the third choice.
+    again(folder_disk, "folder-update", "3")
 
 
 def beside():
@@ -408,17 +410,17 @@ def menu(image=shared, name="shared"):
     vm = VM(name + "-start", image); session(vm); vm.off()
 
 
-def again(image=shared):
-    """The stick updates what beside left: the version from before stays, and so do the files."""
+def again(image=shared, name="again", choice="4"):
+    """The stick updates what beside or folder left: the version from before stays, and so do the files."""
     old = "20200101.0000"
     open_shell(image)
-    vm = VM("again-before", image); check("it starts", vm.up()); vm.sh("su mac -c 'echo kept > ~/kept'")
-    vm.sh(f"mv /efi/mini/{version} /efi/mini/{old}; cd /efi/loader/entries; sed 's/{version}/{old}/g' macos-{version}.conf > macos-{old}.conf; rm macos-{version}.conf; sync"); vm.off()
-    vm = installer("again", image); before = vm.sh("sfdisk -d /dev/vda")[0]
-    answer(vm, "anyway"); vm.shot("again-2-how"); answer(vm, "4"); finish(vm, firmware=False)
+    vm = VM(name + "-before", image); check("it starts", vm.up()); vm.sh("su mac -c 'echo kept > ~/kept'")
+    vm.sh(f"for d in /efi/mini /data/system; do test ! -d $d/{version} || mv $d/{version} $d/{old}; done; cd /efi/loader/entries; sed 's/{version}/{old}/g' macos-{version}.conf > macos-{old}.conf; rm macos-{version}.conf; sync"); vm.off()
+    vm = installer(name, image); before = vm.sh("sfdisk -d /dev/vda")[0]
+    answer(vm, "anyway"); vm.shot(name + "-2-how"); answer(vm, choice); finish(vm, firmware=False)
     check("no partition has changed", vm.sh("sfdisk -d /dev/vda")[0] == before)
     vm.off(); open_shell(image)
-    vm = VM("again-after", image); session(vm)
+    vm = VM(name + "-after", image); session(vm)
     check("it is this version, and the files are kept", vm.sh(f"grep -q mini.version={version} /proc/cmdline && grep kept /home/mac/kept && ls -d /efi/mini/{old}")[1] == 0)
     vm.off()
 
