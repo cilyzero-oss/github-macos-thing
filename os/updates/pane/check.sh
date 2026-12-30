@@ -44,6 +44,8 @@ sudo env PC_UPDATES_TEST=1 sh "/Library/Application Support/PC Updates/renew"; [
 sudo defaults write "$info" CFBundleVersion 1
 sudo env PC_UPDATES_TEST=1 sh "/Library/Application Support/PC Updates/renew"; [[ $(defaults read "$info" CFBundleVersion) == "$(cat /tmp/tab-version)" ]]
 codesign --verify "${info%/Contents/Info}"; ls -l "${info%/Contents/Info}/Contents"
+# It opened while the tab was being replaced.
+killall "System Settings" || true; sleep 2; open "${info%/Contents/Info}"
 # The daemon passes a request on.
 printf 'GET /status HTTP/1.0\r\nHost: 10.0.2.2:8137\r\n\r\n' | nc -U /var/run/local.macos-on-a-pc.updates.sock | tee "$out/daemon.txt"
 grep -q '"phase"' "$out/daemon.txt"
