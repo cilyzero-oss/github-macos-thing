@@ -5,7 +5,7 @@ name: Mini Linux
 on:
   workflow_dispatch:
   push:
-    branches: [mini-linux]
+    branches: [mini-linux, mini-updates]
     paths: [mini/**, os/pkg/mac-settings/**, os/updates/**, mac, .github/workflows/mini.yml]
 
 permissions:
@@ -68,8 +68,11 @@ jobs:
           set -o pipefail
           mini/build.sh 2>&1 | tee /tmp/build.log | grep --line-buffered '>>>' || { tail -n 150 /tmp/build.log; exit 1; }
           ls -l /home/runner/mini-build/output/images
+          # What Python takes in the packed system.
+          t=/home/runner/mini-build/output; "$t"/host/bin/mksquashfs "$t"/target/usr/lib/python3* /tmp/python.sqfs -comp zstd -b 1M -quiet -no-progress || true
+          ls -l /tmp/python.sqfs || true
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ !cancelled() && !steps.what.outputs.run }}
+        if: ${{ !cancelled() && !steps.what.outputs.run && github.ref_name == 'mini-linux' }}
         with:
           path: |
             /home/runner/mini-build/ccache
