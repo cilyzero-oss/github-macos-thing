@@ -39,6 +39,8 @@ Write the image to a stick, turn Secure Boot off and SVM on, and start the PC fr
    system sleeps on the disk (hibernation, Windows' fast start).
 2. **On a whole disk.** Everything on that disk is deleted.
 3. **Again**, where macOS is already: only that macOS is deleted.
+4. **Update**, where macOS is already: only the Linux under it is replaced. macOS, all files and the
+   partitions stay as they are.
 
 It writes nothing before you have seen what will change and typed a confirmation. To remove macOS later,
 delete the partitions `macos-boot` and `macos-data`; the partition table as it was is in

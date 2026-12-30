@@ -411,6 +411,7 @@ def menu(image=shared, name="shared"):
 def again(image=shared):
     """The stick updates what beside left: the version from before stays, and so do the files."""
     old = "20200101.0000"
+    open_shell(image)
     vm = VM("again-before", image); check("it starts", vm.up()); vm.sh("su mac -c 'echo kept > ~/kept'")
     vm.sh(f"mv /efi/mini/{version} /efi/mini/{old}; cd /efi/loader/entries; sed 's/{version}/{old}/g' macos-{version}.conf > macos-{old}.conf; rm macos-{version}.conf; sync"); vm.off()
     vm = installer("again", image); before = vm.sh("sfdisk -d /dev/vda")[0]
