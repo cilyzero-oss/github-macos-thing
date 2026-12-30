@@ -140,10 +140,11 @@ class VM:
             time.sleep(1)
         return False
 
-    def off(self):
-        if self.p.poll() is not None:
-            return False
-        self.sh("systemctl --no-block poweroff")
+    def off(self, asked=False):
+        if not asked:
+            if self.p.poll() is not None:
+                return False
+            self.sh("systemctl --no-block poweroff")
         try:
             self.p.wait(60 * slow); return True
         except subprocess.TimeoutExpired:
@@ -190,6 +191,9 @@ def start():
     for what, command in {
         "its data partition is mounted": "mountpoint -q /data && mountpoint -q /home && mountpoint -q /var/lib/iwd",
         "the screen is sway's": "pgrep -x sway && pgrep -x foot",
+        "the power button is the session's": "systemd-inhibit --list --no-pager | grep handle-power-key",
+        "sway takes its settings": "! journalctl -b -o cat --no-pager | grep -E 'Error on line|swaynag'",
+        "a window named as the Mac's comes to the front, full screen": "export SWAYSOCK=$(ls /run/user/1000/sway-ipc.*); setsid swaymsg exec 'foot --app-id reims-vgpu sleep 60' && sleep 15; swaymsg -t get_tree | jq -e '.. | objects | select(.app_id? == \"reims-vgpu\") | .fullscreen_mode == 1 and .visible' && swaymsg '[app_id=reims-vgpu] kill'",
         "it is online": "for i in $(seq 40); do getent hosts example.com && break; ip route | grep -q ^default && break; sleep 1; done; ip route | grep ^default",
         "every program finds its libraries": "ldd /opt/reims-vgpu/bin/* /opt/reims-vgpu/qemu/bin/* | grep -c libc.so.6 && ! ldd /opt/reims-vgpu/bin/* /opt/reims-vgpu/qemu/bin/* | grep 'not found'",
         "libraries opened by name are there": "for l in libva.so.2 libva-drm.so.2 libdecor-0.so.0 libvulkan.so.1 libEGL.so.1 libGL.so.1 libwayland-cursor.so.0 libXss.so.1 libXcursor.so.1; do ls /usr/lib/$l || exit 1; done",
@@ -210,7 +214,8 @@ def start():
         text, status = vm.sh(command)
         check(what, status == 0, text[-300:] if status else "")
     say("      " + vm.sh("doctor=$(su - mac -c 'reims-ctl doctor' 2>&1); echo \"$doctor\" | head -n 40")[0].replace("\n", "\n      "))
-    check("it turns off", vm.off())
+    vm.cmd("system_powerdown")
+    check("the power button turns it off, through the session", vm.off(asked=True))
 
 
 def keep():

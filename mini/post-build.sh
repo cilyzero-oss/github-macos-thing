@@ -18,13 +18,14 @@ install -m755 "$repo/mac" "$target/usr/bin/mac"
 install -m755 "$pkg/mac-settings/mac-session" "$lib/mac-session"
 install -m644 "$pkg/mac-settings/mac-performance.service" "$target/etc/systemd/system/mac-performance.service"
 # The session's settings: the installer's (70-mac.conf), without its bar and with this system's Wi-Fi.
+# There is no XWayland here: the Mac's windows are Wayland's, and this sway takes no rule by class.
 mkdir -p "$target/etc/mac-session" "$target/etc/udev/rules.d"
 { echo "# The Mac's session (mini/post-build.sh writes this from os/pkg/mac-settings/70-mac.conf)."
   echo "exec /usr/lib/mac-session/screens"
-  sed -e '/^bar /d' -e 's/foot nmtui connect/foot mac-wifi/' -e 's|/usr/lib/mac-session/mac-session;|/usr/lib/mac-session/start;|' \
+  sed -e '/^bar /d' -e '/^for_window \[class=/d' -e 's/foot nmtui connect/foot mac-wifi/' -e 's|s=/usr/lib/mac-session/mac-session;|s=/usr/lib/mac-session/start;|' \
     "$pkg/mac-settings/70-mac.conf"
   echo "include ~/.config/mac/*.conf"; } > "$target/etc/mac-session/sway.conf"
-grep -q 'foot mac-wifi' "$target/etc/mac-session/sway.conf" && grep -q 'mac-session/start;' "$target/etc/mac-session/sway.conf"
+grep -q 'foot mac-wifi' "$target/etc/mac-session/sway.conf" && grep -q 's=/usr/lib/mac-session/start;' "$target/etc/mac-session/sway.conf"
 # The USB rules, from the script that writes them on other systems.
 usb_rule_header='' usb_rule='' usb_hold_rule=''
 source <(grep -E '^usb_(rule_header|rule|hold_rule)=' "$repo/scripts/install-ctl.sh")

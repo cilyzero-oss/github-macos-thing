@@ -1,0 +1,4 @@
+// The Mac's session may hold the power button and turn the PC off, as sudo lets it anyway.
+polkit.addRule(function (action, subject) {
+  if (subject.user == "mac" && action.id.indexOf("org.freedesktop.login1.") == 0) return polkit.Result.YES;
+});
