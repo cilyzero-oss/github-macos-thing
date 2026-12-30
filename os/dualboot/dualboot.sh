@@ -10,7 +10,7 @@
 #   /etc/systemd/system/macos.target         and mac-session, mac-desktop, mac-performance .service
 #   /etc/polkit-1/rules.d/49-mac-dualboot.rules, so that macOS's Restart comes back to macOS
 #   the entry: loader/entries/macos.conf (systemd-boot), or /etc/grub.d/42_macos (GRUB)
-# It needs sway, foot and jq, and installs them on Arch. Part of macOS on a PC, GPL-2.0-or-later OR
+# It needs sway, foot, jq and Xwayland, and installs them on Arch. Part of macOS on a PC, GPL-2.0-or-later OR
 # LGPL-3.0-or-later.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); REPO=$(cd "$HERE/../.." && pwd)
@@ -79,9 +79,10 @@ X
 
 as_root_install() { # USER HOME REPO SWAY-EXTRAS XKB
   local user=$1 home=$2 repo=$3 extras=$4 layout=$5
-  if ! command -v sway >/dev/null || ! command -v foot >/dev/null || ! command -v jq >/dev/null; then
-    command -v pacman >/dev/null || die "install sway, foot and jq first"
-    pacman -S --needed --noconfirm sway foot jq
+  # The Mac's windows open through Xwayland there.
+  if ! { command -v sway && command -v foot && command -v jq && command -v Xwayland; } >/dev/null; then
+    command -v pacman >/dev/null || die "install sway, foot, jq and Xwayland first"
+    pacman -S --needed --noconfirm sway foot jq xorg-xwayland
   fi
   install -Dm755 "$repo/os/pkg/mac-settings/mac-session" $LIB/mac-session
   mkdir -p $LIB/bin
@@ -163,7 +164,7 @@ esac
 yes=0 remove=0
 for a in "$@"; do case $a in --yes) yes=1 ;; --remove) remove=1 ;; *) die "unknown option $a" ;; esac; done
 if ((remove)); then
-  sudo bash "$HERE/dualboot.sh" --root-remove; echo "The macOS entry is gone. sway, foot and jq stay installed; your Mac is untouched."; exit 0
+  sudo bash "$HERE/dualboot.sh" --root-remove; echo "The macOS entry is gone. sway, foot, jq and Xwayland stay installed; your Mac is untouched."; exit 0
 fi
 
 # kscreen-doctor's list as sway's settings: the Mac goes on the main screen, workspace 1.
@@ -191,7 +192,7 @@ echo "This adds \"macOS\" to the menu this PC starts with. It starts your Linux 
 echo "on all your screens, and shutting macOS down turns the PC off. Your usual entry stays, and stays first."
 echo "The macOS entry asks for no Linux password: anyone who can start this PC can choose it, and open"
 echo "a terminal with your files from there."
-echo "It installs sway, foot and jq if they are missing. Undo it with:  mac dualboot --remove"
+echo "It installs sway, foot, jq and Xwayland if they are missing. Undo it with:  mac dualboot --remove"
 if ((!yes)); then read -rp "Continue? [y/N] " a; [[ $a == [yY]* ]] || exit 1; fi
 sudo bash "$HERE/dualboot.sh" --root-install "$USER" "$HOME" "$REPO" "$extras" "$layout"
 echo; echo "Done. Restart the PC and choose macOS in the menu."
