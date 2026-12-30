@@ -78,12 +78,33 @@ no partition, and `./mac dualboot --remove` takes it away. It is for systemd-boo
   may show no password box, and the cursor may not go over to the other screen.
 - macOS's Restart comes back to macOS (with GRUB, to the menu's default). The PC's power button shuts
   macOS down first.
-- After an update of this repository, run `./mac dualboot` again to update the entry.
+- After an update of this repository by hand, run `./mac dualboot` again to update the entry.
 - This is new. With systemd-boot it has started macOS on a real PC with two screens, and Shut Down turned
   the PC off. Restart and the power button have been tried only with a stand-in for macOS. With GRUB, only
   the menu it writes was checked.
 - With several screens the Mac keeps its logs while it runs, so that those faults can be found: they stay
   on your PC, in `~/.local/share/reims-ctl/vms/mac/logs`.
+
+## Let it update itself
+
+```sh
+./mac updates
+```
+
+From then on your PC looks for a new version of this repository every six hours and installs it by itself.
+In a checkout that compiles it, on a third of the CPU's cores and only in their spare time while the Mac runs. The
+Mac uses it from its next start.
+
+The command prints one more line, to run in the Mac's Terminal. It adds a **PC Updates** tab at the end of the
+Mac's System Settings, with what's new, a button to update now, and the switch that turns automatic updates off.
+
+- It is about what runs macOS on your PC. macOS itself can't update inside a VM: shut the Mac down and run
+  `reims-ctl upgrade` in Linux for that.
+- An update that changes the macOS entry in the boot menu may need `./mac dualboot --yes` once in Linux. The
+  tab says when.
+- The PC answers the tab on port 8137, on the PC itself only. Any program on the PC or in the Mac can use it to
+  look for updates, install the newest or turn the switch, and nothing else.
+- `./mac updates --remove` turns it off again. It isn't on PCs set up with the USB installer yet.
 
 ## What it needs
 

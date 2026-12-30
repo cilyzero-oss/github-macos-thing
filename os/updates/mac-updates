@@ -33,7 +33,8 @@ def git(repo, *args, timeout=120):
     p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
                        stdin=subprocess.DEVNULL, timeout=timeout, env=env)
     if p.returncode:
-        raise RuntimeError((p.stderr.strip().splitlines() or [f"git {args[0]} failed"])[-1])
+        said = [l for l in p.stderr.splitlines() if l.startswith("fatal:")] or [f"git {args[0]} failed"]
+        raise RuntimeError(f"The check for updates failed: {said[0]}")
     return p.stdout.strip()
 
 
