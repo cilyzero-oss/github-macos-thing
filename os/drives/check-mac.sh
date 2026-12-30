@@ -7,7 +7,8 @@ HERE=$(cd "$(dirname "$0")" && pwd); out=$(cd "$1" && pwd); d="/Library/Applicat
 bad=0; ok() { local what=$1; shift; if perl -e 'alarm 120; exec @ARGV' "$@" >/tmp/said 2>&1; then echo "ok    $what"; else echo "FAIL  $what: $(tail -c 300 /tmp/said)"; bad=1; fi; }
 ok "loaded, and quiet with no drives" sh -c 'sudo launchctl print system/local.macos-on-a-pc.drives | tee /dev/stderr | grep -q "last exit code = 0" && ! mount | grep nfs'
 mkdir -p ~/pc/hdd/sources ~/pc/stick; echo 'int main(){}' > ~/pc/hdd/sources/main.c; echo szia > ~/pc/hdd/árvíztűrő.txt; ln -s sources/main.c ~/pc/hdd/link
-printf 'w\text4\thdd\t%s\nr\texfat\tMy Stick\t%s\n' ~/pc/hdd ~/pc/stick > /tmp/drives
+mkdir -p ~/pc/odd ~/pc/bad; echo odd > ~/pc/odd/f; odd='Képek [1] a|b.* \1&$x'
+{ printf 'w\text4\thdd\t%s\nr\texfat\tMy Stick\t%s\n' ~/pc/hdd ~/pc/stick; printf 'w\text4\t%s\t%s\n' "$odd" ~/pc/odd .. ~/pc/bad .hid ~/pc/bad ../../tmp/up ~/pc/bad; } > /tmp/drives
 cat > /tmp/serve.py <<S
 import builtins, fcntl, io, os, re, runpy, sys
 real, chmod, utime, access = builtins.open, os.chmod, os.utime, os.access
@@ -47,6 +48,7 @@ curl -s http://10.0.2.4:2049/drives
 echo "== by itself"; sudo env PC_UPDATES_TEST=1 sh -x "$d" 2>/tmp/x || true; tail -5 /tmp/x; mount | grep nfs; M=/Volumes/hdd
 ok "hdd is there" test -f $M/sources/main.c; ok "a name with a space" test -d "/Volumes/My Stick"
 ok "accents" grep szia "$M/árvíztűrő.txt"; ok "a link" grep main $M/link
+ok "a name full of signs" grep odd "/Volumes/$odd/f"; ok "names that are no folder's" sh -c '[ "$(mount | grep -c 10.0.2.4:)" = 3 ] && [ ! -e /tmp/up ] && ! ls -A /Volumes | grep -x .hid'
 ok "write, rename" sh -c "echo hi > $M/a.txt && mv $M/a.txt $M/b.txt && grep hi ~/pc/hdd/b.txt"
 ok "a new accent as Linux has it" sh -c "echo x > $M/új.txt && ls ~/pc/hdd | python3 -c 'import sys; sys.exit(\"új.txt\" not in sys.stdin.read())'"
 ok "extras of macOS's" sh -c "xattr -w user.test v $M/b.txt && xattr -p user.test $M/b.txt"
@@ -62,7 +64,7 @@ killall 'System Settings' 2>/dev/null; sleep 3; f activate; f 'get name of every
 said() { local what=$1; shift; if "$@" >/tmp/said 2>&1; then echo "ok    $what"; else echo "FAIL  $what: $(tail -c 300 /tmp/said)"; bad=1; fi; }
 said "copy in Finder" f "duplicate (POSIX file \"$HERE/nfs.py\" as alias) to (POSIX file \"$M/sources\" as alias)"; ok "it is there" cmp "$HERE/nfs.py" ~/pc/hdd/sources/nfs.py
 echo "== ejected"; f 'eject disk "hdd"'; sleep 2; ok "ejected" test ! -e $M/sources; sudo env PC_UPDATES_TEST=1 sh "$d"; ok "stays away" test ! -e $M/sources
-echo "== pulled out"; ok "the other is still there" sh -c 'mount | grep -q "My Stick"'; : > /tmp/drives; sudo env PC_UPDATES_TEST=1 sh "$d"; ok "gone with the PC's" sh -c '! mount | grep nfs'; ls /Volumes
+echo "== pulled out"; ok "the others are still there" test -e "/Volumes/$odd/f"; ok "and the stick" sh -c 'mount | grep -q "My Stick"'; : > /tmp/drives; sudo env PC_UPDATES_TEST=1 sh "$d"; ok "gone with the PC's" sh -c '! mount | grep nfs'; ok "its folder too" test ! -e "/Volumes/$odd"; ls /Volumes
 printf 'w\text4\thdd\t%s\n' ~/pc/hdd > /tmp/drives; sudo env PC_UPDATES_TEST=1 sh "$d"; ok "plugged in again" test -d $M/sources
 sudo launchctl print system/local.macos-on-a-pc.drives | grep -E 'state|last exit|runs'
 echo "== the server said"; tail -20 /tmp/serve.log; sudo pkill -f /tmp/listen.py; exit $bad

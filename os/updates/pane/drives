@@ -13,12 +13,17 @@ session=$(pgrep -x -u "$user" loginwindow | head -n 1)
 seen=/var/run/local.macos-on-a-pc.drives/${session:-0}
 [ -d "$seen" ] || { rm -rf /var/run/local.macos-on-a-pc.drives; mkdir -p "$seen" || exit 1; }
 
-mounted() { mount | grep -qF "$PC:/$1 on /"; }
-where() { mount | sed -n "s|^$PC:/.* on \(/Volumes/.*\) (nfs.*|\1|p"; }
+# Where the drive $1 is mounted, if it is. Its name is taken as it is, never as a pattern.
+where() {
+  mount | from="$PC:/$1 on /Volumes/" awk 'index($0, ENVIRON["from"]) == 1 {
+    at = substr($0, length(ENVIRON["from"]) + 1); sub(/ \(nfs[^(]*$/, "", at); print "/Volumes/" at }'
+}
+# Names that can be a folder of /Volumes and nothing else.
+names=$(printf '%s\n' "$names" | grep -av -e '^\.' -e / -e '[[:cntrl:]]')
 
 printf '%s\n' "$names" | while IFS= read -r name; do
   [ -n "$name" ] || continue
-  mounted "$name" && { : > "$seen/$name"; continue; }
+  [ -z "$(where "$name")" ] || { : > "$seen/$name"; continue; }
   [ ! -e "$seen/$name" ] || continue
   at="/Volumes/$name"; rmdir "$at" 2>/dev/null; [ ! -e "$at" ] || at="/Volumes/$name (PC)"
   mkdir -p "$at" && chown "$user" "$at" || continue
@@ -31,13 +36,13 @@ done
 # What the PC has no more goes, as a card that was pulled out.
 for f in "$seen"/*; do
   [ -e "$f" ] || continue
-  name=${f##*/}; printf '%s\n' "$names" | grep -qxF "$name" && continue
+  name=${f##*/}; printf '%s\n' "$names" | grep -aqxF -e "$name" && continue
   rm -f "$f"
-  mount | sed -n "s|^$PC:/$name on \(/Volumes/.*\) (nfs.*|\1|p" | while IFS= read -r at; do umount -f "$at"; rmdir "$at" 2>/dev/null; done
+  where "$name" | while IFS= read -r at; do umount -f "$at"; rmdir "$at" 2>/dev/null; done
 done
 
 # Finder has cards and sticks on the desktop, and these too from now on, unless its settings say otherwise.
-if [ -n "$(where)" ] && [ ! -e "/Library/Application Support/PC Updates/on-desktop" ]; then
+if mount | grep -qF "$PC:/" && [ ! -e "/Library/Application Support/PC Updates/on-desktop" ]; then
   : > "/Library/Application Support/PC Updates/on-desktop"
   if ! sudo -u "$user" defaults read com.apple.finder ShowMountedServersOnDesktop >/dev/null 2>&1; then
     sudo -u "$user" defaults write com.apple.finder ShowMountedServersOnDesktop -bool true
