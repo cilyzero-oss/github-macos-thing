@@ -23,6 +23,9 @@ stopped() {
 }
 trap stopped EXIT
 
+# All of it is one command, up to the last line: bash goes on with the next command after a mistake in
+# arithmetic, and the next one here must never be one that writes.
+{
 clear; bold "macOS on a PC: setup"
 echo "This puts macOS on this PC, with a small Linux underneath."
 
@@ -346,3 +349,5 @@ echo "It then downloads macOS from Apple and installs it."
 ((! ${#others[@]})) || { echo "Each start shows a menu for 5 seconds, with macOS and:"; printf '  - %s\n' "${others[@]##*|}"; }
 [[ ! $locked ]] || echo "Windows is encrypted (BitLocker), so start it from the PC's own boot menu: from this one, it would ask for its key."
 read -r _; systemctl reboot; sleep infinity
+}
+stopped
