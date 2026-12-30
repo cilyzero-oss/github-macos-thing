@@ -21,7 +21,7 @@ case ${1:-} in
     rm -fv "$UNIT"; rm -rf "$DATA/updates/"{auto-off,update.log,tab-seen,tab-offered,"Add PC Updates.pkg"}
     systemctl --user daemon-reload
     echo "Updates no longer install by themselves. To take the tab out of the Mac as well, run this in its Terminal:"
-    echo "  sudo rm -rf '/Library/PreferencePanes/PC Updates.prefPane' '/Library/Application Support/PC Updates' /Library/LaunchDaemons/local.macos-on-a-pc.{updates,renew}.plist"
+    echo "  sudo rm -rf '/Library/PreferencePanes/PC Updates.prefPane' '/Library/Application Support/PC Updates' /Library/LaunchDaemons/local.macos-on-a-pc.{updates,renew,drives}.plist"
     exit 0 ;;
   '') ;;
   *) die "unknown option $1" ;;

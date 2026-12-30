@@ -1,0 +1,47 @@
+#!/bin/sh
+# Shows the PC's drives in the Mac's Finder, as a card or a stick that was plugged in: launchd runs this as
+# root every few seconds. The drives are those that `mac drives` shares on the PC this Mac runs on, which
+# answers at 10.0.2.4 in the VM's own network; on another network, or with none shared, this does nothing.
+# One that is ejected stays away until the next sign-in, or until the PC has it anew.
+PC=10.0.2.4 PORT=2049
+[ -n "${PC_UPDATES_TEST:-}" ] || [ "$(route -n get default 2>/dev/null | awk '$1 == "gateway:" { print $2 }')" = 10.0.2.2 ] || exit 0
+names=$(curl -fsS --max-time 10 "http://$PC:$PORT/drives" 2>/dev/null) || exit 0
+# They are mounted by the user who is signed in, who can then eject them.
+user=$(stat -f %Su /dev/console)
+case $user in '' | root | loginwindow | _*) exit 0 ;; esac
+session=$(pgrep -x -u "$user" loginwindow | head -n 1)
+seen=/var/run/local.macos-on-a-pc.drives/${session:-0}
+[ -d "$seen" ] || { rm -rf /var/run/local.macos-on-a-pc.drives; mkdir -p "$seen" || exit 1; }
+
+mounted() { mount | grep -qF "$PC:/$1 on /"; }
+where() { mount | sed -n "s|^$PC:/.* on \(/Volumes/.*\) (nfs.*|\1|p"; }
+
+printf '%s\n' "$names" | while IFS= read -r name; do
+  [ -n "$name" ] || continue
+  mounted "$name" && { : > "$seen/$name"; continue; }
+  [ ! -e "$seen/$name" ] || continue
+  at="/Volumes/$name"; rmdir "$at" 2>/dev/null; [ ! -e "$at" ] || at="/Volumes/$name (PC)"
+  mkdir -p "$at" && chown "$user" "$at" || continue
+  # Its locks are the Mac's own, as nothing else in the Mac's reach has the drive; what Linux changes shows
+  # up within seconds.
+  if sudo -u "$user" mount_nfs -o "vers=3,tcp,port=$PORT,mountport=$PORT,locallocks,noresvport,nfc,nodev,nosuid,acregmax=5,acdirmax=5,deadtimeout=120" "$PC:/$name" "$at"
+  then : > "$seen/$name"; else rmdir "$at"; fi
+done
+
+# What the PC has no more goes, as a card that was pulled out.
+for f in "$seen"/*; do
+  [ -e "$f" ] || continue
+  name=${f##*/}; printf '%s\n' "$names" | grep -qxF "$name" && continue
+  rm -f "$f"
+  mount | sed -n "s|^$PC:/$name on \(/Volumes/.*\) (nfs.*|\1|p" | while IFS= read -r at; do umount -f "$at"; rmdir "$at" 2>/dev/null; done
+done
+
+# Finder has cards and sticks on the desktop, and these too from now on, unless its settings say otherwise.
+if [ -n "$(where)" ] && [ ! -e "/Library/Application Support/PC Updates/on-desktop" ]; then
+  : > "/Library/Application Support/PC Updates/on-desktop"
+  if ! sudo -u "$user" defaults read com.apple.finder ShowMountedServersOnDesktop >/dev/null 2>&1; then
+    sudo -u "$user" defaults write com.apple.finder ShowMountedServersOnDesktop -bool true
+    killall -u "$user" Finder
+  fi
+fi
+exit 0

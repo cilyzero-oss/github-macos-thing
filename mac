@@ -84,11 +84,13 @@ WHEEL=REIMS_VGPU_WINDOW_WHEEL_POINTS=${MAC_WHEEL:-${WINDFALL_WHEEL:-}}
 installed() { [[ -d ${XDG_DATA_HOME:-$HOME/.local/share}/reims-ctl/vms/$NAME ]]; }
 need() { command -v reims-ctl >/dev/null || { echo "Run  ./mac setup       first." >&2; exit 1; }; }
 
-# This PC's drives in the Mac's Finder (`mac drives`), as a file server that only the Mac can reach: QEMU
+# This PC's drives in the Mac's Finder (`mac drives`), by a file server that only the Mac can reach: QEMU
 # itself answers at 10.0.2.4 in the Mac's own network and runs `mac drives serve` for each connection, so
-# no port is open on this PC. The Mac gets files, never the disk, which Linux goes on managing.
+# no port is open on this PC. The Mac gets files, never the disk, which Linux goes on managing. The server is
+# our own, os/drives/nfs.py. Where Samba is installed, it answers there too, at smb://10.0.2.4.
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}/reims-ctl
 SHARED=$DATA/drives   # "on" or "read-only"; no file where it is off
+NFS=$HERE/os/drives/nfs.py; [[ -f $NFS ]] || NFS=/usr/lib/mac-session/nfs.py
 smbd() { PATH=$PATH:/usr/sbin:/usr/local/sbin type -P smbd; }
 
 # The drives, a line each: r or w, the filesystem, the name, the folder, with tabs between. Those are the
@@ -115,7 +117,8 @@ drives() {
   done < <(findmnt -nro SOURCE,TARGET,FSTYPE,OPTIONS)
 }
 
-# The names of a Mac's own files where they are on the drive at $1: macOS must not write the disk it runs on.
+# The names of a Mac's own files where they are on the drive at $1, or with "whole" their paths: macOS must not
+# write the disk it runs on.
 own_files() {
   local toml vm disk file list=${XDG_CONFIG_HOME:-$HOME/.config}/reims-ctl/vms.toml
   # reims-ctl's list has those in other folders.
@@ -124,7 +127,7 @@ own_files() {
     vm=$(readlink -f "$vm"); disk=$(sed -n 's/^disk *= *"\(.*\)"$/\1/p' "$toml" | head -n 1)
     [[ $disk == /* ]] || disk=$vm/$disk
     for file in "$vm"/* "$(readlink -f "$disk")"; do
-      if [[ -f $file && $file == "$(readlink -f "$1")"/* ]]; then echo "${file##*/}"; fi
+      if [[ -f $file && $file == "$(readlink -f "$1")"/* ]]; then if [[ ${2:-} ]]; then echo "$file"; else echo "${file##*/}"; fi; fi
     done
   done | sort -u || true
 }
@@ -180,9 +183,18 @@ X
 
 # One connection of the Mac's, which is this program's input and output. Nothing else may be written there.
 drives_serve() {
-  local run=${XDG_RUNTIME_DIR:-$DATA}/mac-drives conf bin
-  [[ -s $SHARED ]] && bin=$(smbd) || exit 0
+  local run=${XDG_RUNTIME_DIR:-$DATA}/mac-drives conf bin rw kind name at
   mkdir -p "$run/ncalrpc"; chmod 700 "$run"; exec 2>>"$run/log"
+  if [[ ${1:-} != smb ]]; then
+    DRIVES='' HIDDEN=''
+    while IFS=$'\t' read -r rw kind name at; do
+      if [[ $(cat "$SHARED") == read-only ]]; then rw=r; fi
+      DRIVES+="$rw"$'\t'"$kind"$'\t'"$name"$'\t'"$at"$'\n'
+      HIDDEN+=$(own_files "$at" whole)$'\n'
+    done < <(if [[ -s $SHARED ]]; then drives; fi)   # with none, the Mac lets go of those it has
+    export DRIVES HIDDEN; exec python3 -I "$NFS" "$run/names.db"
+  fi
+  [[ -s $SHARED ]] && bin=$(smbd) || exit 0
   conf=$(mktemp "$run/conf.XXXXXX"); drives_conf "$run" > "$conf"; mv "$conf" "$run/smb.conf"
   exec "$bin" -l "$run" -s "$run/smb.conf"
 }
@@ -190,15 +202,18 @@ drives_serve() {
 # Puts it into the Mac's settings, or takes it out, and leaves the other arguments there as they are. A Mac
 # without the network of its own that this is in (Network off, or Bridge) can't have it, and wouldn't start.
 drives_sync() {
-  local shown args rest start="-set 'netdev.net0.guestfwd=tcp:10.0.2.4:445-cmd:" new=''
+  local shown args rest port new='' start="-set 'netdev.net0.guestfwd=tcp:10.0.2.4:"
   installed && shown=$(reims-ctl show "$NAME" 2>/dev/null) || return 0
   args=$(sed -n 's/^ *extra args  *//p' <<<"$shown"); rest=$args
-  if [[ $rest == *"$start"* ]]; then
-    rest=${args%%"$start"*}; new=${args#*"$start"}; rest+=${new#*\'}; new=''
-    rest=${rest#"${rest%%[! ]*}"}; rest=${rest%"${rest##*[! ]}"}
+  while [[ $rest == *"$start"* ]]; do new=${rest#*"$start"}; rest=${rest%%"$start"*}${new#*\'}; done
+  read -ra port <<<"$rest"; [[ $rest == *[\'\"]* ]] || rest=${port[*]}   # without the spaces left over
+  rest=${rest#"${rest%%[! ]*}"}; rest=${rest%"${rest##*[! ]}"}; new=$rest
+  if [[ -s $SHARED ]] && grep -qE '^ *network  *user' <<<"$shown"; then
+    # NFS, and the port at which Finder asks for NFS's.
+    for port in 2049 111; do new+=" ${start}$port-cmd:bash $HERE/mac drives serve'"; done
+    if smbd >/dev/null; then new+=" ${start}445-cmd:bash $HERE/mac drives serve smb'"; fi
   fi
-  if [[ -s $SHARED ]] && grep -qE '^ *network  *user' <<<"$shown"; then new="${start}bash $HERE/mac drives serve'"; fi
-  new=${rest:+$rest${new:+ }}$new
+  new=${new# }
   [[ $new == "$args" ]] || reims-ctl set "$NAME" --extra-args "$new" >/dev/null
 }
 
@@ -211,24 +226,21 @@ drives_say() {
   done < <(drives)
   [[ $any ]] || echo "  No other drive is mounted now. Open it once in your file manager, then look again."
   if [[ $mode == off ]]; then echo "Turn it on with:  ./mac drives on"; return; fi
-  echo "In the Mac: Finder, Go, Connect to Server, smb://10.0.2.4 , then Connect as Guest."
+  echo "They show up in the Mac's Finder by themselves once its PC Updates tab is there (./mac updates)."
+  echo "Without it: Finder, Go, Connect to Server, nfs://10.0.2.4/NAME , with a drive's name from above."
 }
 
 drives_set() {
   case $1 in
     on | read-only)
       [[ $HERE != *[[:space:]\'\"\\]* ]] || { echo "This needs a folder without spaces or quotes in its name: move $HERE" >&2; exit 1; }
-      if ! smbd >/dev/null; then
-        command -v pacman >/dev/null || { echo "Install Samba first (the package samba), then run this again." >&2; exit 1; }
-        echo "This installs Samba, the file server. Its own service, which would share on your network, stays off."
-        sudo pacman -S --needed samba
-      fi
+      python3 -c 'import sqlite3' 2>/dev/null || { echo "Install Python first (Arch: sudo pacman -S python)." >&2; exit 1; }
       mkdir -p "$DATA"; echo "$1" > "$SHARED" ;;
     off) rm -f "$SHARED" ;;
     *) usage >&2; exit 2 ;;
   esac
   drives_sync; drives_say
-  if installed && [[ $1 != off && $(reims-ctl show "$NAME" 2>/dev/null) != *guestfwd=tcp:10.0.2.4:445* ]]; then
+  if installed && [[ $1 != off && $(reims-ctl show "$NAME" 2>/dev/null) != *guestfwd=tcp:10.0.2.4:2049* ]]; then
     echo "This Mac can't have them: that needs its network on, and not Bridge." >&2; exit 1; fi
   echo "It counts from the Mac's next start."
 }
@@ -293,7 +305,7 @@ case ${1:-help} in
   start) need; reims-ctl set "$NAME" --env "$WHEEL" >/dev/null || true; fit; drives_sync || true; exec reims-ctl start "$NAME" "${@:2}" ;;
   stop) need; exec reims-ctl stop "$NAME" "${@:2}" ;;
   drives)
-    if [[ ${2:-} == serve ]]; then drives_serve; fi
+    if [[ ${2:-} == serve ]]; then drives_serve "${3:-}"; fi
     need; if [[ ${2:-} ]]; then drives_set "$2"; else drives_say; fi ;;
   open) need; exec reims-ctl-gui ;;
   dualboot)

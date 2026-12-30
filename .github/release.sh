@@ -597,7 +597,8 @@ package() { # PLATFORM VERSION STAGE OUT
   # This fork's one command, which runs the programs beside it.
   if [[ $platform == linux-x86_64 ]]; then
     cp "$ROOT/mac" "$root/"
-    mkdir -p "$root/os/updates"
+    mkdir -p "$root/os/updates" "$root/os/drives"
+    cp "$ROOT/os/drives/nfs.py" "$root/os/drives/"
     cp "$ROOT"/os/updates/{mac-updates,updates.sh,add-tab.sh,tab-version,tab.pkg} "$root/os/updates/"
   fi
   cp -R "$ROOT/LICENSES" "$root/"

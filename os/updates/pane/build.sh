@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the tab on a Mac, with Xcode's command line tools: os/updates/pane/build.sh OUT.pkg
-# os/updates/tab.pkg is its result, an installer for the tab and its two daemons.
+# os/updates/tab.pkg is its result, an installer for the tab and its three daemons.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -15,10 +15,10 @@ sed "s/@VERSION@/$(cat "$HERE/../tab-version")/" "$HERE/Info.plist" > "$b/Conten
 plutil -lint -s "$b/Contents/Info.plist"
 codesign --force --sign - "$b"
 mkdir -p "$root/Library/LaunchDaemons" "$root/Library/Application Support/PC Updates"
-for d in updates renew; do
+for d in updates renew drives; do
   plutil -lint -s "$HERE/$d.plist"; install -m 644 "$HERE/$d.plist" "$root/Library/LaunchDaemons/local.macos-on-a-pc.$d.plist"
 done
-install -m 755 "$HERE/renew" "$root/Library/Application Support/PC Updates/renew"
+install -m 755 "$HERE/renew" "$HERE/drives" "$root/Library/Application Support/PC Updates/"
 mkdir "$tmp/scripts"; install -m 755 "$HERE/scripts/postinstall" "$tmp/scripts/"
 # The installer would else put the tab wherever this Mac has a copy of it.
 pkgbuild --analyze --root "$root" "$tmp/parts.plist"

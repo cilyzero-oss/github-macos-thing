@@ -100,7 +100,8 @@ Mac uses it from its next start.
 It also hands the Mac an installer. Sign in to the Mac, and about three minutes after its start a disc called
 Files shows up in its Finder. Open **Add PC Updates** on it and enter the Mac's password. That adds a **PC
 Updates** tab at the end of the Mac's System Settings, with what's new, a button to update now, and the switch
-that turns automatic updates off. The tab then keeps itself up to date.
+that turns automatic updates off. The tab then keeps itself up to date. The same installer has the Mac show
+[your PC's drives](#your-pcs-drives-in-finder), once you share them.
 
 - The Mac takes newer versions of the tab from your PC, as root, over the virtual network between the two.
 - It is about what runs macOS on your PC. macOS itself can't update inside a VM: shut the Mac down and run
@@ -113,17 +114,23 @@ that turns automatic updates off. The tab then keeps itself up to date.
 
 ## Your PC's drives in Finder
 
-`./mac drives on` shows your PC's other drives in the Mac's Finder, from the Mac's next start. It installs
-Samba if it is missing, and leaves Samba's own service, which would share on your network, off.
-In the Mac, once: Finder, **Go > Connect to Server**, `smb://10.0.2.4`, **Connect**, **Guest**, and pick the
-drives. To have them at each start, add them in System Settings > General > Login Items.
+```sh
+./mac drives on
+./mac updates
+```
+
+From the Mac's next start your PC's other drives show up in its Finder by themselves, as a card or a stick
+does: in the sidebar, on the desktop, and gone when you eject them. There is nothing to install in Linux.
+The Mac needs the **Add PC Updates** installer from above once. A tab that is there already gets what it takes by itself.
 
 - **macOS can change and delete files there**, as on any drive, and what Finder deletes there is gone at once,
   without the Trash. `./mac drives read-only` lets it only read, and `./mac drives off` ends it.
 - `./mac drives` lists what is shared: every mounted drive but the one Linux itself is on. A drive that is
-  mounted later comes with the Mac's next connection.
+  mounted later shows up in the Mac within seconds. One that you ejected in the Mac comes back when you next sign in.
 - Only the Mac can reach them. No port is open on your PC, and Linux keeps the disks: macOS gets the files.
   The Mac's own disk image is hidden, should it be on one of them.
+- macOS keeps its extras for a file, such as Finder's tags, in a `._` file beside it, as on any card or stick.
+- Where Samba is installed, the drives are at `smb://10.0.2.4` too, in Finder's Go > Connect to Server.
 - From the boot menu, where no desktop mounts your drives, the "macOS" entry mounts them itself. Run
   `./mac dualboot` again once for that. It leaves encrypted drives alone, and Windows' drives can only be
   read there while Windows is hibernated or was shut down with its Fast Startup.
