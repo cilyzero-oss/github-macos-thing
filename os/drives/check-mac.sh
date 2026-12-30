@@ -28,7 +28,7 @@ g["main"]()
 S
 PY=$(python3 -c 'import sys; print(sys.executable)')
 printf '#!/bin/sh\nexec "%s" /tmp/serve.py 2>>/tmp/serve.log\n' "$PY" > /tmp/serve; chmod +x /tmp/serve
-sudo ifconfig lo0 alias 10.0.2.4; sudo rm -f /var/run/rpcbind.sock
+sudo ifconfig lo0 alias 10.0.2.4
 cat > /tmp/listen.py <<'S'
 import os, signal, socket, sys
 signal.signal(signal.SIGCHLD, signal.SIG_IGN)
@@ -42,7 +42,7 @@ while True:
         os.execv("/tmp/serve", ["serve"])
     c.close()
 S
-for p in 2049 111; do sudo "$PY" /tmp/listen.py $p "$USER" "$(id -u)" "$(id -g)" & done; sleep 2
+sudo "$PY" /tmp/listen.py 2049 "$USER" "$(id -u)" "$(id -g)" & sleep 2
 curl -s http://10.0.2.4:2049/drives
 echo "== by itself"; sudo env PC_UPDATES_TEST=1 sh -x "$d" 2>/tmp/x || true; tail -5 /tmp/x; mount | grep nfs; M=/Volumes/hdd
 ok "hdd is there" test -f $M/sources/main.c; ok "a name with a space" test -d "/Volumes/My Stick"
@@ -50,7 +50,7 @@ ok "accents" grep szia "$M/árvíztűrő.txt"; ok "a link" grep main $M/link
 ok "write, rename" sh -c "echo hi > $M/a.txt && mv $M/a.txt $M/b.txt && grep hi ~/pc/hdd/b.txt"
 ok "a new accent as Linux has it" sh -c "echo x > $M/új.txt && ls ~/pc/hdd | python3 -c 'import sys; sys.exit(\"új.txt\" not in sys.stdin.read())'"
 ok "extras of macOS's" sh -c "xattr -w user.test v $M/b.txt && xattr -p user.test $M/b.txt"
-ok "a lock" python3 -c "import fcntl; f=open('$M/b.txt','a'); fcntl.flock(f, 6); fcntl.lockf(f, 6)"
+ok "a lock" python3 -c "import fcntl; f=open('$M/b.txt','a'); fcntl.flock(f, 6); fcntl.flock(f, 8); fcntl.lockf(f, 6)"
 ok "sqlite" python3 -c "import sqlite3; c=sqlite3.connect('$M/t.db'); c.execute('create table t(a)'); c.executemany('insert into t values(?)', [(i,) for i in range(5000)]); c.commit(); assert c.execute('select sum(a) from t').fetchone()[0]==12497500"
 ok "git" sh -c "cd $M && git init -q repo && cd repo && cp -R $HERE . && git add . && git -c user.name=a -c user.email=a@b commit -qm x && git fsck"
 ok "read only" sh -c "! touch '/Volumes/My Stick/x'"
@@ -64,7 +64,5 @@ said "copy in Finder" f "duplicate (POSIX file \"$HERE/nfs.py\" as alias) to (PO
 echo "== ejected"; f 'eject disk "hdd"'; sleep 2; ok "ejected" test ! -e $M/sources; sudo env PC_UPDATES_TEST=1 sh "$d"; ok "stays away" test ! -e $M/sources
 echo "== pulled out"; ok "the other is still there" sh -c 'mount | grep -q "My Stick"'; : > /tmp/drives; sudo env PC_UPDATES_TEST=1 sh "$d"; ok "gone with the PC's" sh -c '! mount | grep nfs'; ls /Volumes
 printf 'w\text4\thdd\t%s\n' ~/pc/hdd > /tmp/drives; sudo env PC_UPDATES_TEST=1 sh "$d"; ok "plugged in again" test -d $M/sources
-umount $M
-echo "== by hand"; ok "by hand" perl -e 'alarm 40; exec @ARGV' osascript -e 'mount volume "nfs://10.0.2.4/hdd"'; mount | grep nfs; perl -e 'alarm 20; exec @ARGV' osascript -e 'tell application "Finder" to open location "nfs://10.0.2.4/hdd"'; sleep 6; screencapture -x "$out/7-by-hand.png"
 sudo launchctl print system/local.macos-on-a-pc.drives | grep -E 'state|last exit|runs'
 echo "== the server said"; tail -20 /tmp/serve.log; sudo pkill -f /tmp/listen.py; exit $bad

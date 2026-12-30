@@ -29,7 +29,7 @@ import sys
 import time
 import unicodedata
 
-NFS, MOUNT, PORTMAP, PORT = 100003, 100005, 100000, 2049
+NFS, MOUNT = 100003, 100005
 MOST = 512 * 1024  # bytes in one read or write
 OWNER, GROUP = 501, 20  # a Mac's first user, and "staff"
 OK, IO, STALE, BAD_HANDLE, NOT_SUPPORTED, SERVER_FAULT = 0, 5, 70, 10001, 10004, 10006
@@ -646,15 +646,6 @@ class Server:
             return b"".join(u32(1) + opaque(b"/" + d.name.encode()) + u32(0) for d in self.drives) + u32(0)
         return u32(0) if call == 2 else b""
 
-    @staticmethod
-    def portmap(call, i):
-        if call == 3:
-            program, _, protocol = i.u32(), i.u32(), i.u32()
-            return u32(PORT if program in (NFS, MOUNT) and protocol == 6 else 0)
-        if call == 4:
-            return b"".join(u32(1, p, 3, 6, PORT) for p in (NFS, MOUNT)) + u32(0)
-        return b""
-
     def request(self, data):
         i = In(data)
         xid, kind, version = i.u32(), i.u32(), i.u32()
@@ -667,15 +658,14 @@ class Server:
             i.u32()
             i.opaque(400)
         head, rest = u32(xid, 1, 0, 0, 0), bytes(i.data[i.at:])
-        versions = {NFS: (3, 3), MOUNT: (3, 3), PORTMAP: (2, 2)}.get(program)
-        if not versions:
+        if program not in (NFS, MOUNT):
             return head + u32(1)
-        if version != versions[0]:
-            return head + u32(2, *versions)
+        if version != 3:
+            return head + u32(2, 3, 3)
         if program == NFS:
             return head + (u32(0) + self.answer(call, rest) if call < len(self.calls) else u32(3))
         try:
-            return head + u32(0) + (self.mount if program == MOUNT else self.portmap)(call, In(rest))
+            return head + u32(0) + self.mount(call, In(rest))
         except ValueError:
             return head + u32(4)
 
