@@ -7,18 +7,18 @@ IMAGES is Buildroot's (mini-build/output/images). OUT gets screenshots, the cons
 summary.txt. It answers the installer's questions with keys, and looks inside through a command line
 on the serial console, which systemd.debug_shell opens: the check adds that to its copies of the boot
 entries. The virtual machine has no graphics card that macOS could use, so it stops where macOS
-would be downloaded. Steps: install, start, keep, update, fallback, on a whole disk; beside, next to
-another system on its disk; menu, the start menu that gives; kinds, the other file systems (all, in that order).
+would be downloaded. Steps: install, start, keep, update, fallback, on a whole disk; folder and folder_start,
+in a folder of another system's partition; beside, next to it in space of its own; menu, the start menu that gives; kinds, the other file systems (all, in that order).
 """
 import glob, json, os, re, shutil, socket, subprocess, sys, tarfile, threading, time, http.server, functools
 
 images, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
-steps = sys.argv[3:] or ["install", "start", "keep", "update", "fallback", "beside", "menu", "kinds"]
+steps = sys.argv[3:] or ["install", "start", "keep", "update", "fallback", "folder", "folder_start", "beside", "menu", "kinds"]
 os.makedirs(out, exist_ok=True)
 stick0, = glob.glob(images + "/macos-pc-mini-*.img")
 tar, = glob.glob(images + "/macos-pc-mini-*.tar")
 version = re.search(r"mini-([\d.]+)\.img", stick0)[1]
-stick, disk, shared, kinds_disk = (f"{out}/{n}.img" for n in ("stick", "disk", "shared", "kinds"))
+stick, disk, shared, kinds_disk, folder_disk = (f"{out}/{n}.img" for n in ("stick", "disk", "shared", "kinds", "folder"))
 kvm = os.access("/dev/kvm", os.W_OK)
 slow = 1 if kvm else 8
 ovmf = next(p for p in ("/usr/share/OVMF/OVMF_%s_4M.fd", "/usr/share/edk2/x64/OVMF_%s.4m.fd") if os.path.exists(p % "CODE"))
@@ -270,7 +270,7 @@ def updated(new, breaks):
 
 
 def take(vm, name):
-    check("the update is copied in", vm.sh(f"ip route | grep -q ^default || sleep 10; curl -fsS http://10.0.2.2:8123/{name} -o /data/{name}", 180)[1] == 0)
+    check("the update is copied in", vm.sh(f"curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://10.0.2.2:8123/{name} -o /data/{name}", 180)[1] == 0)
     text, status = vm.sh(f"mac-update /data/{name}; s=$?; rm /data/{name}; sync; (exit $s)", 180)
     check("mac-update takes it", status == 0, text[-300:])
 
@@ -281,7 +281,7 @@ def serve():
     return s
 
 
-def update():
+def update(disk=disk):
     s, name = serve(), updated("20990101.0000", False)
     vm = VM("update", disk); check("it starts", vm.up()); take(vm, name); vm.off(); s.shutdown(); s.server_close()
     open_shell(disk)
@@ -292,7 +292,7 @@ def update():
     vm.off()
 
 
-def fallback():
+def fallback(disk=disk):
     s, name = serve(), updated("20990202.0000", True)
     vm = VM("fallback-1", disk); check("it starts", vm.up()); take(vm, name); vm.off(); s.shutdown(); s.server_close()
     vm = VM("fallback-2", disk)
@@ -306,19 +306,58 @@ FILL = "for d in a b c d e f g h; do mkdir /mnt/$d; cp -r /usr/share/X11 /mnt/$d
 SAME = "mount -o ro {0} /mnt && (cd /mnt && test $(wc -l < sums) -gt 100 && sha256sum -s -c sums); s=$?; umount /mnt; (exit $s)"
 
 
-def beside():
-    """A disk as a Linux has it: a boot partition, all the rest its own, and the bit at the end that no partition has."""
-    blank(shared, "400G")
-    vm = installer("beside", shared)
+def other_system(name, image):
+    """The installer, beside a disk as a Linux has it: a boot partition, all the rest its own, and the bit at the end that no partition has."""
+    blank(image, "400G")
+    vm = installer(name, image)
     vm.sh("printf 'label: gpt\\nsize=1GiB, type=U, name=EFI\\nsize=836757504, type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name=root, attrs=GUID:59\\n' | sfdisk /dev/vda && udevadm settle && mkfs.fat -F 32 /dev/vda1 && mkfs.ext4 -q -F -L arch /dev/vda2")
     # The other system: a systemd-boot of its own, and a Linux that ends in a command line on the serial console.
     vm.sh("mount /dev/vda1 /mnt && mkdir -p /mnt/EFI/systemd /mnt/loader/entries && cp /efi/EFI/BOOT/BOOTX64.EFI /mnt/EFI/systemd/systemd-bootx64.efi && cp /efi/mini/*/linux /efi/mini/*/initrd /mnt/ && printf 'title Arch Linux\\nlinux /linux\\ninitrd /initrd\\noptions console=ttyS0 rdinit=/bin/sh other.system\\n' > /mnt/loader/entries/arch.conf; umount /mnt")
     check("the other system is made", vm.sh("mount /dev/vda2 /mnt && " + FILL, 240)[1] == 0)
     before = vm.sh("sfdisk -d /dev/vda | grep -E 'label-id|vda[12] '")[0]
     boot = vm.sh("lsblk -dnro PARTUUID /dev/vda1")[0]
-    open(out + "/boot-uuid", "w").write(boot)
+    return vm, before, boot
+
+
+def folder():
+    """In a folder of the other system's partition: nothing else there changes."""
+    vm, before, boot = other_system("folder", folder_disk)
+    open(out + "/folder-uuid", "w").write(boot)
+    answer(vm, "anyway", "1"); time.sleep(5 * slow); vm.shot("folder-2-places")
+    answer(vm, "1", "hu"); vm.shot("folder-3-confirm")
+    check("nothing is written before the last answer", vm.sh("mount -o ro /dev/vda1 /mnt; test ! -e /mnt/mini; s=$?; umount /mnt; (exit $s)")[1] == 0)
+    began = time.time(); answer(vm, "yes"); finish(vm); say(f"      it took {time.time() - began:.0f} s")
+    check("no partition has changed", vm.sh("sfdisk -d /dev/vda | grep -E 'label-id|vda[12] '")[0] == before and vm.sh("lsblk -nro NAME /dev/vda | wc -l")[0] == "3")
+    text, status = vm.sh("e2fsck -f -n /dev/vda2 && " + SAME.format("/dev/vda2"), 240)
+    check("its file system is sound, and every file is the same", status == 0, text[-300:] if status else "")
+    vm.off()
+
+
+def folder_start():
+    """What folder left: the menu, the start, an update, one that fails, and the same installed again."""
+    menu(folder_disk, "folder")
+    vm = VM("folder-kept", folder_disk); check("it starts again", vm.up())
+    check("the system is in the folder", vm.sh("mountpoint -q /data && mountpoint -q /home && ls /data/system/*/system.sqfs && ls -d /disk/other/macos-on-a-pc")[1] == 0)
+    check("only root sees the other system's files", vm.sh("su mac -c 'ls /disk/other' 2>&1")[1] != 0)
+    vm.sh("su mac -c 'echo kept > ~/kept'"); vm.off()
+    update(folder_disk); fallback(folder_disk)
+    vm = installer("folder-again", folder_disk)
+    text = vm.sh("dumpe2fs -h /dev/vda2 2>/dev/null | grep -E 'state|features'")[0]
+    check("it leaves the other system's partition clean", "needs_recovery" not in text and re.search(r"state: *clean$", text, re.M) is not None, text)
+    check("and its files the same", vm.sh(SAME.format("/dev/vda2"), 240)[1] == 0)
+    answer(vm, "anyway", "1"); time.sleep(5 * slow); answer(vm, "1", "hu"); vm.shot("folder-again-confirm")
+    answer(vm, "yes"); finish(vm)
+    check("the old Mac is gone, the other files are there", vm.sh("mount -o ro /dev/vda2 /mnt; test ! -e /mnt/macos-on-a-pc/home/mac/kept; s=$?; umount /mnt; (exit $s)")[1] == 0 and vm.sh(SAME.format("/dev/vda2"), 240)[1] == 0)
+    vm.off(); open_shell(folder_disk)
+    vm = VM("folder-again-start", folder_disk); session(vm); vm.off()
+
+
+def beside():
+    """The other system's partition gets smaller."""
+    vm, before, boot = other_system("beside", shared)
+    open(out + "/shared-uuid", "w").write(boot)
     answer(vm, "anyway", "1"); time.sleep(10 * slow); vm.shot("beside-2-places")
-    answer(vm, "1", "150", "hu"); vm.shot("beside-3-confirm")
+    answer(vm, "2", "150", "hu"); vm.shot("beside-3-confirm")
     check("nothing is written before the last answer", vm.sh("sfdisk -d /dev/vda | grep -E 'label-id|vda[12] '")[0] == before)
     answer(vm, "yes"); finish(vm)
     after = vm.sh("sfdisk -d /dev/vda | grep -E 'label-id|vda[12] '")[0]
@@ -330,10 +369,10 @@ def beside():
     vm.off()
 
 
-def menu():
-    """The disk that beside left: its menu starts the other system, and macOS by itself."""
-    boot = open(out + "/boot-uuid").read()
-    vm = VM("beside-menu", shared)
+def menu(image=shared, name="shared"):
+    """A disk that beside or folder left: its menu starts the other system, and macOS by itself."""
+    boot = open(f"{out}/{name}-uuid").read()
+    vm = VM(name + "-menu", image)
     end = time.time() + 90 * slow
     while b"Arch Linux" not in vm.buf and time.time() < end:
         time.sleep(0.1)
@@ -351,7 +390,7 @@ def menu():
         press("down" if at == b"macOS" else "up"); time.sleep(1)
         if chosen() == at:
             way += 1
-    vm.shot("beside-4-menu"); press("ret")
+    vm.shot(name + "-4-menu"); press("ret")
     while b"~ # " not in vm.buf and time.time() < end:
         time.sleep(0.1)
     ok = "other.system" in vm.sh("mount -t proc p /proc; cat /proc/cmdline")[0]
@@ -360,8 +399,8 @@ def menu():
     check("which is told of its own boot partition", told.lower().endswith(boot.lower()) and boot != "", f"{told[-36:]} for {boot}")
     vm.p.kill(); vm.p.wait()
 
-    open_shell(shared)
-    vm = VM("beside-start", shared); session(vm); vm.off()
+    open_shell(image)
+    vm = VM(name + "-start", image); session(vm); vm.off()
 
 
 def kinds():

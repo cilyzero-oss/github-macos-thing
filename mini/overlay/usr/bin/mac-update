@@ -5,7 +5,10 @@
 #
 #   mac-update                  the newest of this repository's releases
 #   mac-update FILE | URL       that file (macos-pc-mini-VERSION.tar)
-#   mac-update --entry V UUID   prints the boot entry of version V, for the installer
+#   mac-update --entry V UUID [FOLDER]   prints the boot entry of version V, for the installer
+#
+# Where the Mac is in a folder of another Linux's partition, the system's file is there too, and only
+# what the menu starts is on the boot partition, which is that Linux's.
 set -euo pipefail
 RELEASES=https://github.com/cilyzero-oss/github-macos-thing/releases
 die() { echo "mac-update: $*" >&2; exit 1; }
@@ -13,13 +16,14 @@ VALID='^[0-9]{8}\.[0-9]{4}$'
 
 entry() {
   printf 'title macOS\nsort-key macos\nversion %s\nlinux /mini/%s/linux\ninitrd /mini/%s/initrd\n' "$1" "$1" "$1"
-  printf 'options mini.version=%s mini.data=%s %s\n' "$1" "$2" "$(cat /usr/lib/mac-session/cmdline)"
+  printf 'options mini.version=%s mini.data=%s %s%s\n' "$1" "$2" "${3:+mini.dir=$3 }" "$(cat /usr/lib/mac-session/cmdline)"
 }
-if [[ ${1:-} == --entry ]]; then entry "$2" "$3"; exit 0; fi
+if [[ ${1:-} == --entry ]]; then entry "$2" "$3" "${4:-}"; exit 0; fi
 
 [[ $EUID == 0 ]] || exec sudo "$0" "$@"
 [[ ! -e /etc/mini-install ]] || die "this is the installer's stick, which doesn't update"
 now=$(sed -n 's/.*mini\.version=\([^ ]*\).*/\1/p' /proc/cmdline) data=$(cat /efi/mini/data) from=${1:-}
+dir=$(sed -n 's/.*mini\.dir=\([^ ]*\).*/\1/p' /proc/cmdline) at=/efi/mini; [[ -z $dir ]] || at=/data/system
 work=/data/update; rm -rf $work; mkdir -p $work; trap 'rm -rf $work' EXIT
 if [[ -z $from ]]; then
   curl -fsSL "$RELEASES/latest/download/mini-latest.txt" -o $work/latest || die "no update found at $RELEASES"
@@ -40,11 +44,18 @@ new=$(tar -tf "$from" | sed -n 's|^\([^/]*\)/system\.sqfs$|\1|p')
 # Room for it: every version goes but the one that runs.
 for old in /efi/mini/[0-9]*; do
   v=${old##*/}; [[ $v != "$now" ]] || continue
-  rm -rf "$old" /efi/loader/entries/macos-"$v".conf /efi/loader/entries/macos-"$v"+*.conf
+  rm -rf "$old" "$at/$v" /efi/loader/entries/macos-"$v".conf /efi/loader/entries/macos-"$v"+*.conf
 done
-tar -xf "$from" --no-same-owner -C /efi/mini "$new/linux" "$new/initrd" "$new/system.sqfs" "$new/SHA256SUMS" ||
-  { rm -rf "/efi/mini/$new"; die "it could not be written to the boot partition; nothing was changed"; }
-(cd "/efi/mini/$new" && sync && sha256sum -s -c SHA256SUMS) || { rm -rf "/efi/mini/$new"; die "the update is damaged; nothing was changed"; }
+undo() { rm -rf "/efi/mini/$new" "${at:?}/$new"; die "$1; nothing was changed"; }
+tar -xf "$from" --no-same-owner -C $at "$new/linux" "$new/initrd" "$new/system.sqfs" "$new/SHA256SUMS" || undo "there is no room for it"
+(cd "$at/$new" && sync && sha256sum -s -c SHA256SUMS) || undo "the update is damaged"
+if [[ $dir ]]; then
+  mkdir -p "/efi/mini/$new"
+  for f in linux initrd; do
+    cp "$at/$new/$f" "/efi/mini/$new/$f" && sync && cmp -s "$at/$new/$f" "/efi/mini/$new/$f" || undo "the boot partition has no room for it"
+    rm "$at/$new/$f"
+  done
+fi
 # systemd-boot counts its starts by the name: +3 is three tries.
-entry "$new" "$data" >/efi/loader/entries/.new; mv /efi/loader/entries/.new "/efi/loader/entries/macos-$new+3.conf"; sync
+entry "$new" "$data" "$dir" >/efi/loader/entries/.new; mv /efi/loader/entries/.new "/efi/loader/entries/macos-$new+3.conf"; sync
 echo "Updated to $new. The PC uses it from its next start."

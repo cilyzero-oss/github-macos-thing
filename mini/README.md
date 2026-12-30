@@ -26,18 +26,27 @@ the update. GitHub builds the same in the [Mini Linux](../.github/workflows/mini
 
 Write the image to a stick, turn Secure Boot off and SVM on, and start the PC from the stick. It asks how:
 
-1. **Next to the system that is there.** It takes unused space, or makes an ext4, btrfs or Windows (NTFS)
-   partition smaller, 100 GB at least. That one keeps its files, but have a copy of what you can't lose.
-   Each start then has a menu for 5 seconds, with macOS and the other systems. It can't make encrypted,
-   LVM or RAID partitions smaller, nor any on a disk with the old MBR table, and it refuses where the other
+1. **Next to the system that is there**, in one of these places:
+   - **A folder on a Linux's ext4 partition**, `/macos-on-a-pc`, where that has 100 GB free. It takes about a
+     minute, and no partition is moved or resized. That Linux's boot partition gets macOS's kernel and an
+     entry in its systemd-boot menu, or a menu of its own beside GRUB.
+   - **Unused space** on a disk, 100 GB at least.
+   - **Space from a partition** (ext4, btrfs or Windows' NTFS), which is made smaller. It keeps its files,
+     but this can take an hour, and turning the PC off halfway can destroy files: have a copy of what you
+     can't lose. It can't take from encrypted, LVM or RAID partitions, nor on a disk with the old MBR table.
+
+   Each start then has a menu for 5 seconds, with macOS and the other systems. It refuses where the other
    system sleeps on the disk (hibernation, Windows' fast start).
 2. **On a whole disk.** Everything on that disk is deleted.
 3. **Again**, where macOS is already: only that macOS is deleted.
 
 It writes nothing before you have seen what will change and typed a confirmation. To remove macOS later,
 delete the partitions `macos-boot` and `macos-data`; the partition table as it was is in
-`/data/state/partitions-before.txt`.
+`/data/state/partitions-before.txt`. Where it is in a folder, run this on that Linux, with its boot partition
+at `/boot`:
 
+    sudo rm -rf /macos-on-a-pc /boot/mini /boot/loader/entries/macos-[0-9]*.conf /boot/loader/entries/mac-other-*.conf
+    sudo mv /boot/loader/loader.conf.before-macos /boot/loader/loader.conf
 
 - `sudo mac-update` in its terminal gets a newer version (`mac-update FILE` takes one from a file). The
   old one stays; if the new one fails to start three times, the PC goes back to it.
