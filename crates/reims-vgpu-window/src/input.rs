@@ -19,6 +19,10 @@ use crate::geometry::{self, Rect};
 use crate::grab;
 use crate::keys::{self, KeyEvent, KeyState};
 
+/// The two Shift keys, whose tap alone may switch a game's lock ([`Game::shift`]).
+const USAGE_LEFT_SHIFT: u16 = 0xE1;
+const USAGE_RIGHT_SHIFT: u16 = 0xE5;
+
 /// What the window knows when an event reaches it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct At {
@@ -259,8 +263,17 @@ impl Guest {
     pub(crate) fn send_keys(&mut self, events: impl IntoIterator<Item = KeyEvent>) {
         let held = self.keys.held_modifiers();
         for event in events {
+            let now = OsClock::new().now_mono();
+            match event.usage {
+                USAGE_LEFT_SHIFT | USAGE_RIGHT_SHIFT => {
+                    self.game.shift(event.down, self.point, now);
+                }
+                keys::USAGE_ESCAPE if event.down => self.may_lock(),
+                _ if event.down => self.game.no_tap(),
+                _ => {}
+            }
             if event.down && !held.command && !held.control && keys::types(event.usage) {
-                self.game.typed(OsClock::new().now_mono());
+                self.game.typed(now);
             }
             self.out.push(ToHost::Key(event));
         }
@@ -301,6 +314,7 @@ impl Guest {
             self.send_keys(events);
         }
         let now = OsClock::new().now_mono();
+        self.game.no_tap();
         if bit == BUTTON_RIGHT
             && self.buttons == 0
             && !self.away.is_away()
@@ -488,6 +502,15 @@ impl Guest {
             && let Some(hold) = self.game.shown(motion.as_ref(), at.cursor_point())
         {
             self.game_ended(hold);
+        }
+    }
+
+    /// The person did what may begin a lock in a game they are playing, Escape or the wheel
+    /// ([`Game::playing`]): the next moves tell.
+    pub(crate) fn may_lock(&mut self) {
+        let now = OsClock::new().now_mono();
+        if self.game.playing(now) {
+            self.game.expects(self.point, now);
         }
     }
 

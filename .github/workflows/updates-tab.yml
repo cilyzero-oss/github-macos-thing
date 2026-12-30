@@ -1,0 +1,47 @@
+# The "PC Updates" tab of the Mac's System Settings (os/updates/pane): built and opened on macOS 27 and 26 with
+# a stand-in for the PC, and the PC's drives in Finder (os/drives). It keeps the tab and pictures of both on the
+# run's page; os/updates/tab.pkg is such a tab.pkg, committed by hand.
+name: System Settings tab
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mac-updates, mac-drives]
+    paths: [os/updates/**, os/drives/**, .github/workflows/updates-tab.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  tab:
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [xcode-27, macos-26] # macOS 27 and 26
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: mkdir out && os/updates/pane/build.sh out/tab.pkg
+      - name: Install it and look
+        run: os/updates/pane/check.sh out
+      - name: The PC's drives in Finder (os/drives)
+        if: ${{ !cancelled() }}
+        run: os/drives/check-mac.sh out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: tab-${{ matrix.mac }}
+          path: out/
+          retention-days: 7
+      # Also in the log, for where the run's files can't be downloaded.
+      - name: The files as text
+        if: ${{ !cancelled() }}
+        run: |
+          cd out
+          for f in *.png; do sips -s format jpeg -s formatOptions 60 --resampleWidth 1100 "$f" --out "/tmp/${f%.png}.jpg" >/dev/null; done
+          cp tab.pkg log.txt /tmp/
+          for f in /tmp/[0-9]-*.jpg /tmp/tab.pkg /tmp/log.txt; do echo "FILE ${f##*/}"; base64 -b 900 -i "$f"; echo "END"; done

@@ -4447,8 +4447,9 @@ So the guest gets a mouse of its own, whose motion has no edge:
   mouse's motion shows it. So the right button goes down through the guest's
   mouse and the pointer drives that mouse at once; where the cursor goes along
   for 300 ms it is the desktop's, and the tablet has the pointer again.
-  Ctrl+Alt+M locks by hand. Tested with a guest played by the tests, in no real
-  game.
+  On a real PC the right button turned Roblox's camera so. Shift Lock, which no
+  button holds, is tried in the same way after a tap of Shift, so far with a
+  guest played by the tests alone. Ctrl+Alt+M locks by hand.
 - **The hidden cursor's place.** A hide whose cursor the tablet does not move is
   no game's. macOS hides the hardware cursor for as long as the guest's screen
   is recorded and draws the cursor into the recording itself: the framebuffer

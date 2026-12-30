@@ -202,6 +202,7 @@ use crate::window::WindowLink;
 
 mod av1;
 mod cb_times;
+mod clock_steps;
 mod color;
 mod compile;
 mod completion;
@@ -721,6 +722,8 @@ pub struct GraphicsDevice<P: ApiPlatform = DefaultPlatform> {
     plugs: Plugs<P>,
     /// The device.
     device: reims_vgpu_graphics::Device,
+    /// The host's clocks as they were at QEMU's last word of a wake or a stop.
+    clock_steps: Mutex<clock_steps::ClockSteps>,
     /// Each display's guest cursor as the host is told it, display `i`'s at index `i`.
     cursors: Vec<Arc<HostCursor>>,
     /// The Metal decoder and the device handle it drives, shared with the device's [`Host`],
@@ -1643,6 +1646,7 @@ impl<P: ApiPlatform> GraphicsDevice<P> {
                     lock: Mutex::new(()),
                 },
                 device,
+                clock_steps: Mutex::new(clock_steps::ClockSteps::new(clock_steps::clocks())),
                 cursors,
                 ending: Arc::downgrade(&control),
                 #[cfg(any(test, feature = "testkit"))]
@@ -1722,9 +1726,12 @@ impl<P: ApiPlatform> GraphicsDevice<P> {
 
     /// Tells the guest to set its clock forward to the machine's (the wire's `RESUMED`), where its
     /// driver took the bit and has started, as a load of the VM tells it: the host slept, or the
-    /// VM was stopped and runs again. Waits for nothing.
+    /// VM was stopped and runs again. Waits for nothing. Where only the host's clock was set, the
+    /// guest is told nothing.
     pub fn resumed(&self) {
-        self.device.resumed();
+        if !self.clock_steps.lock().step(clock_steps::clocks()) {
+            self.device.resumed();
+        }
     }
 
     /// The host stopped the VM as its disk is full (`full`), or the VM runs again: the device's

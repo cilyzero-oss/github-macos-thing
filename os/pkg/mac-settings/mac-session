@@ -10,6 +10,9 @@
 set -u
 name=${MAC_VM:-mac}
 data=${XDG_DATA_HOME:-$HOME/.local/share}/reims-ctl
+# On a PC with a boot entry (mac dualboot), an update that installed by itself (mac updates) leaves its
+# newer version of this file there, as the entry's own is root's.
+if [[ $0 == /usr/local/lib/mac-dualboot/* && -x $data/updates/mac-session ]]; then exec "$data/updates/mac-session" "$@"; fi
 log=$data/mac-start.log
 off=${XDG_RUNTIME_DIR:-/tmp}/mac-off      # the power button was pressed
 ran=${XDG_RUNTIME_DIR:-/tmp}/mac-ran      # macOS was started, and how it ended is still to be acted on
@@ -60,36 +63,87 @@ pc()      { systemctl "$@" && { trap '' INT QUIT; exec sleep infinity; }; }
 # macOS's Restart restarts the PC, back into macOS where that is not what the PC starts by itself.
 again()   { [[ -n ${MAC_BOOT_ENTRY:-} ]] && pc reboot --boot-loader-entry="$MAC_BOOT_ENTRY"; pc reboot; }
 
-# The Mac has a display for each of the PC's screens, up to 4, and its window N fills screen N. The
-# first is the one that has workspace 1. The Mac counts its displays as it starts. The number that was
+# The Mac fills one of the PC's screens, the one that was chosen in the menu or else the one that has
+# workspace 1, and the others are off: with
+# several displays macOS can take another as its main one, and its sign-in and cursor are then not
+# where they are looked for. A number in reims-ctl's folder, in the file "screens", up to 4, has it
+# take so many: window N then fills screen N. The Mac counts its displays as it starts. The number that was
 # set before is put back once it has ended, for the Mac in a window on the desktop (mac dualboot).
 screens() {
-  local out n=0 now by title
+  local out n=0 now by title most chosen
+  chosen=$(cat "$data/screen" 2>/dev/null)
+  most=$(cat "$data/screens" 2>/dev/null); [[ $most == [1-4] ]] || most=1
   while read -r out; do
+    if ((n == most)); then swaymsg "output $out disable" >/dev/null; continue; fi
     n=$((n + 1))
     swaymsg "workspace $n output $out" >/dev/null
     swaymsg "workspace number $n" >/dev/null
+    # It can exist already, on another screen.
+    swaymsg "move workspace to output $out" >/dev/null
     title='^Reims vGPU(?! .port [1-9])'; if ((n > 1)); then title="^Reims vGPU .port $((n - 1))[)]"; fi
     for by in app_id class; do swaymsg "assign [$by=\"^reims-vgpu\$\" title=\"$title\"] workspace number $n" >/dev/null; done
-  done < <(swaymsg -t get_outputs | jq -r 'map(select(.active)) | sort_by(.current_workspace != "1", .rect.x) | .[:4][] | .name')
+  done < <(swaymsg -t get_outputs | jq -r --arg c "$chosen" 'map(select(.active)) | sort_by(.name != $c, .current_workspace != "1", .rect.x) | .[] | .name')
   swaymsg "workspace number 1" >/dev/null
   ((n)) || return 0
   now=$(displays)
   if [[ $now != "$n" ]] && reims-ctl set "$name" --displays "$n" >/dev/null 2>&1; then
     [[ -e $data/displays-before ]] || echo "$now" > "$data/displays-before"
   fi
+  # With several, macOS's cursor can stay behind on the first. The Mac's logs, in vms/NAME/logs, then
+  # have what it does, from both sides, for a report on it.
+  if ((n > 1)) && ! logs && reims-ctl set "$name" --logs true >/dev/null 2>&1; then : > "$data/logs-before"; fi
 }
+logs()   { sed -n '/^\[logs]/,/^\[[^l]/p' "$data/vms/$name/vm.toml" 2>/dev/null | grep -q '^enabled *= *true'; }
 displays() { reims-ctl show "$name" 2>/dev/null | awk '$1 == "displays" { n = $2 + 0 } END { print n ? n : 1 }'; }
 screens_back() {
+  if [[ -e $data/logs-before ]] && reims-ctl set "$name" --logs false >/dev/null 2>&1; then rm -f "$data/logs-before"; fi
   [[ -e $data/displays-before ]] || return 0
   if reims-ctl set "$name" --displays "$(cat "$data/displays-before")" >/dev/null 2>&1; then rm -f "$data/displays-before"; fi
 }
 
+# From the boot menu (mac dualboot) no desktop runs beside the Mac, which gets more memory than the size
+# it is set to for a window there: all but 9 GB of the PC's, as `mac` has it on a PC set up from USB, and
+# 7 GB less than is free at the most; or the GB that the file "memory" in reims-ctl's folder says. It is
+# set for this start alone: what it was is put back once the Mac runs. A start that failed goes on
+# without.
+memory() {
+  local was want total free
+  memory_back
+  [[ ${MAC_DUALBOOT:-} && ! ${plain:-} ]] && ! is suspended || return 0
+  was=$(sed -n 's/^memory_mib *= *\([0-9][0-9]*\)$/\1/p' "$data/vms/$name/vm.toml" 2>/dev/null | head -n 1)
+  [[ $was ]] || return 0
+  total=$(awk '/^MemTotal/ { print int($2 / 1048576) }' /proc/meminfo)
+  free=$(awk '/^MemAvailable/ { print int($2 / 1048576) }' /proc/meminfo)
+  want=$(cat "$data/memory" 2>/dev/null)
+  if [[ ! $want =~ ^[1-9][0-9]*$ ]]; then
+    want=$((total - 9 < free - 7 ? total - 9 : free - 7)); ((want <= 64)) || want=64
+    ((want * 1024 > was)) || return 0
+  fi
+  echo "$was" > "$data/memory-before"
+  reims-ctl set "$name" --memory "${want}G" >/dev/null 2>&1 || memory_back
+}
+memory_back() {
+  [[ -e $data/memory-before ]] || return 0
+  if reims-ctl set "$name" --memory "$(cat "$data/memory-before")M" >/dev/null 2>&1; then rm -f "$data/memory-before"; fi
+}
+
+# This menu goes to the PC's next screen, and macOS with it from then on.
+next_screen() {
+  local to
+  swaymsg 'output * enable' >/dev/null; sleep 1
+  to=$(swaymsg -t get_outputs | jq -r 'map(select(.active)) | sort_by(.name) | (map(.focused) | index(true) // 0) as $i | .[($i + 1) % length].name // empty')
+  [[ $to ]] && swaymsg "move workspace to output $to" >/dev/null && echo "$to" > "$data/screen"
+}
+several() { (($(swaymsg -t get_outputs | jq length) > 1)); }
+
 menu() {
+  local other
   while :; do
     front
-    ask "Enter: start macOS   w: Wi-Fi   m: this Mac's memory and settings   t: terminal   r: restart the PC   o: turn it off  "
+    other=; if several; then other="s: macOS on the other screen   "; fi
+    ask "Enter: start macOS   ${other}w: Wi-Fi   m: this Mac's memory and settings   t: terminal   r: restart the PC   o: turn it off  "
     case $answer in
+      s) next_screen; clear ;;
       w) keys wifi ;;
       m) reims-ctl-gui >/dev/null 2>&1; clear ;;
       t) keys bash; clear ;;
@@ -122,14 +176,15 @@ fi
 while :; do
   clear
   if ! running && [[ ! -e $ran ]]; then
-    rm -f "$off"; screens
+    rm -f "$off"; screens; memory
     args=(--extra-args=-no-reboot)
     if is suspended; then args=(); fi # it comes back as it ran, and takes none
     # Not waited for once macOS runs: how macOS ends is what counts, even where its start hangs.
     mac start "${args[@]}" >"$log" 2>&1 </dev/null & start=$!
     while kill -0 $start 2>/dev/null && ! running; do sleep 1; done
+    memory_back
     if ! running && ! wait $start; then
-      screens_back; front; cat "$log"
+      plain=1; screens_back; front; cat "$log"
       say "macOS did not start."
       menu; continue
     fi

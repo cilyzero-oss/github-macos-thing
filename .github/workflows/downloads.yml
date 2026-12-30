@@ -143,6 +143,27 @@ jobs:
             /github/home/.cargo/git
           key: linux-1-${{ steps.packages.outputs.month }}-${{ steps.packages.outputs.hash }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
+  # A repository has 10 GB of caches, 2 GB of them for each build here, and GitHub drops the ones used
+  # longest ago once they are over it, the next build's among them. Only the newest is of use.
+  tidy:
+    name: Drop the older builds' caches
+    needs: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=linux-1-&ref=$GITHUB_REF&sort=created_at&direction=desc&per_page=100" \
+            --jq '.actions_caches[1:][] | "\(.id) \(.key)"' |
+            while read -r id key; do
+              echo "Dropping $key"
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
+            done
+
   # As release.yml's "os" job: privileged, as mkarchiso mounts proc, sysfs and devtmpfs.
   usb:
     name: USB installer
@@ -229,7 +250,7 @@ jobs:
       ${{ !cancelled() && inputs.publish && needs.linux.result == 'success'
       && (needs.usb.result == 'success' || needs.usb.result == 'skipped') }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     permissions:
       contents: write
     env:
@@ -260,5 +281,17 @@ jobs:
             mv usb/* dist/
           fi
           .github/downloads.sh notes "$VERSION" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" $iso > notes.md
-          gh release create "$VERSION" dist/* --target "$GITHUB_SHA" --latest \
+          # A draft until every file is there. An upload can hang, so each has its time and is tried again.
+          gh api "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft and .tag_name == env.VERSION) | .id' |
+            while read -r id; do gh api -X DELETE "repos/$GH_REPO/releases/$id"; done
+          gh release create "$VERSION" --draft --target "$GITHUB_SHA" \
             --title "macOS on a PC $VERSION" --notes-file notes.md
+          for file in dist/*; do
+            for try in 1 2 3; do
+              timeout 400 gh release upload "$VERSION" "$file" --clobber && continue 2
+              echo "::warning::upload $try of $file did not finish"
+              sleep 10
+            done
+            echo "::error::$file could not be uploaded"; exit 1
+          done
+          gh release edit "$VERSION" --draft=false --latest

@@ -476,6 +476,7 @@ impl Input {
                 return;
             }
             self.moved(at);
+            self.guest.may_lock();
         }
         let sign = if wheel.flipped { -1 } else { 1 };
         let notches = (
@@ -2421,6 +2422,31 @@ mod tests {
             for usage in [0xE0, 0xE2] {
                 input.key(usage, false, false);
             }
+        }
+    }
+
+    /// A tap of Shift alone has the pointer's next moves drive the guest's mouse; Shift with a
+    /// letter does not, and every key is the guest's all the same
+    #[test]
+    fn a_tap_of_shift_has_the_moves_drive_the_guest_s_mouse() {
+        let mouse = Arc::new(Mouse::default());
+        for (keys, hold) in [
+            (vec![(0xE1, true), (0xE1, false)], Some(Hold::Raw)),
+            (
+                vec![(0xE1, true), (0x04, true), (0x04, false), (0xE1, false)],
+                None,
+            ),
+        ] {
+            let mut input = focused_by(Some(Arc::clone(&mouse)));
+            input.moved(&at((25.0, 10.0)));
+            input.take();
+            let sent = keys.len();
+            for (usage, down) in keys {
+                input.key(usage, down, false);
+            }
+            assert_eq!(input.take().len(), sent);
+            input.moved(&at((35.0, 10.0)));
+            assert_eq!(input.take_hold(), hold);
         }
     }
 

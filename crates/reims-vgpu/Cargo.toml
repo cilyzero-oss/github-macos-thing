@@ -37,6 +37,10 @@ reims-vgpu-vulkan.workspace = true
 # The platform's runtime, metal2vulkan-runtime: the pool's block source over it (`pool::rt_blocks`).
 metal2vulkan-runtime.workspace = true
 
+# On Linux, the clocks that tell a set clock from a sleep (`graphics::clock_steps`).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
 # On Windows, the lines a fault writes (`faults.rs`): its exception handler, the loader's and the
 # unwind's queries, the thread's name and stderr.
 [target.'cfg(windows)'.dependencies]

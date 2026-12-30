@@ -595,7 +595,12 @@ package() { # PLATFORM VERSION STAGE OUT
   if [[ $platform == macos-* ]]; then carried=$(homebrew_carried "$root") || die "the archive can't carry Homebrew's libraries"; fi
   cp "$ROOT/LICENSE" "$root/"
   # This fork's one command, which runs the programs beside it.
-  [[ $platform != linux-x86_64 ]] || cp "$ROOT/mac" "$root/"
+  if [[ $platform == linux-x86_64 ]]; then
+    cp "$ROOT/mac" "$root/"
+    mkdir -p "$root/os/updates" "$root/os/drives"
+    cp "$ROOT/os/drives/nfs.py" "$root/os/drives/"
+    cp "$ROOT"/os/updates/{mac-updates,updates.sh,add-tab.sh,tab-version,tab.pkg} "$root/os/updates/"
+  fi
   cp -R "$ROOT/LICENSES" "$root/"
   cp "$ROOT/vendor/qemu/COPYING" "$ROOT/vendor/qemu/LICENSE" "$root/third-party/qemu/"
   # The static libbz2 of user_install.

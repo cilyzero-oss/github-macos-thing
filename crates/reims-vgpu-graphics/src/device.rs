@@ -314,6 +314,7 @@ use crate::wire::*;
 pub use guest_drivers::GuestBundle;
 
 mod backlog;
+mod crossing;
 mod desktop;
 mod gate;
 mod guest_drivers;
@@ -1524,6 +1525,13 @@ impl Queues {
 /// 37089).
 const CROSSING_HOLD_NS: u64 = 1_000_000_000;
 
+/// How many crossings, and shows of the cursor in them, the log has at most (added in this fork).
+const CROSSINGS_LOGGED_MAX: u32 = 100;
+const LANDINGS_LOGGED_MAX: u32 = 600;
+/// Those logged so far.
+static CROSSINGS_LOGGED: AtomicU32 = AtomicU32::new(0);
+static LANDINGS_LOGGED: AtomicU32 = AtomicU32::new(0);
+
 /// How long after a `POINTER_OVER` the guest's cursor hidden on every display, while the guest has
 /// yet to show it on the pointer's display, is taken for the cursor going there
 /// ([`Shared::cursor_hidden_for`]), in nanoseconds: the guest hides it on the display it leaves
@@ -1662,6 +1670,9 @@ struct Pointer {
     /// The buttons of the last position handed on to the guest's pointing device: a position
     /// whose buttons differ is never held back.
     buttons: u32,
+    /// The crossing the guest's mouse makes, where the guest doesn't say where its displays lie
+    /// ([`Shared::push_on`]).
+    pushes: crossing::Pushes,
     /// Each display's rectangle in the guest's desktop, as its last `DISPLAY_BOUNDS` gave it.
     bounds: [Option<Bounds>; RGFX_DISPLAYS_MAX as usize],
     /// A drag's pointer gone past its window's edge, while it is.
@@ -1988,6 +1999,7 @@ impl Pointer {
             told_at: _,
             owed: _,
             buttons: _,
+            pushes: _,
             bounds,
             away: _,
             shown,
@@ -2090,6 +2102,33 @@ impl Pointer {
         });
         // Each says where every finger is, so the last is all there is to know.
         self.touches.drain(..self.touches.len().saturating_sub(1));
+    }
+
+    /// Where the cursor is on its display, given each display's size; its middle where the guest
+    /// has not said. `None` for a display that shows nothing.
+    fn cursor_at(&self, sizes: &[Option<(u32, u32)>]) -> Option<crossing::At> {
+        let on = self.cursor as usize;
+        let size = sizes.get(on).copied().flatten()?;
+        let middle = |size: u32| i32::try_from(size / 2).unwrap_or(0);
+        let place = self.places.get(on).copied().flatten();
+        Some(crossing::At {
+            place: place.unwrap_or((middle(size.0), middle(size.1))),
+            size,
+        })
+    }
+
+    /// Owes the guest's mouse a push's reports, each an event of its own, with no button: what the
+    /// tablet holds down stays down.
+    fn push_motion(&mut self, (dx, dy): (i32, i32)) {
+        for _ in 0..crossing::REPORTS {
+            self.motion.push_back(RgfxPointerMotion {
+                header: event_header(RGFX_EVT_POINTER_MOTION),
+                dx,
+                dy,
+                wheel: 0,
+                buttons: 0,
+            });
+        }
     }
 
     /// Whether the motion owed at `now` is held for more to join it: it is motion alone, with the
@@ -4939,6 +4978,16 @@ impl Shared {
         pointer.over_edge[id as usize] = over_edge;
         let on = pointer.cursor as usize;
         let told_here = pointer.told.is_some_and(|(over, _)| over == id);
+        let pushed = pointer.pushes.active();
+        if pointer.told.is_some()
+            && LANDINGS_LOGGED.fetch_add(1, Ordering::Relaxed) < LANDINGS_LOGGED_MAX
+        {
+            log::info!(
+                "{} ms into the crossing the guest showed its cursor on display {id} at {x},{y}{}",
+                now_ns().saturating_sub(pointer.told_at) / 1_000_000,
+                if over_edge { ", its edge alone" } else { "" }
+            );
+        }
         if over_edge
             && on != id as usize
             && pointer.shown.get(on).copied().flatten() == Some(true)
@@ -4955,6 +5004,10 @@ impl Shared {
             );
             pointer.told = None;
             pointer.owed = None;
+            pointer.pushes.shown_on(id);
+        }
+        if pushed && on != id as usize {
+            pointer.pushes.end();
         }
     }
 
@@ -5468,6 +5521,43 @@ impl Shared {
         true
     }
 
+    /// Goes on with the crossing the guest's mouse makes ([`crossing::Pushes`]), at a refresh:
+    /// another push where the cursor has not shown on its display, and once no way led there the
+    /// `POINTER_OVER` that has the guest's kext try.
+    fn push_on(&self, epoch: u64) {
+        if !self.pointer.lock().at(epoch).pushes.active() {
+            return;
+        }
+        let sizes = self.scanout_sizes();
+        let mut pointer = self.pointer.lock();
+        let pointer = pointer.at(epoch);
+        let Some((over, _)) = pointer.told else {
+            pointer.pushes.end();
+            return;
+        };
+        let Some(at) = pointer.cursor_at(&sizes) else {
+            return;
+        };
+        let now = now_ns();
+        match pointer.pushes.look(at, now) {
+            crossing::Look::Wait => {}
+            crossing::Look::Push(dx, dy) => pointer.push_motion((dx, dy)),
+            crossing::Look::Missed => {
+                log::info!("the guest's mouse found no way onto display {over}: its kext tries");
+                let middle = |size: u32| i32::try_from(size / 2).unwrap_or(0);
+                let size = sizes.get(over as usize).copied().flatten();
+                pointer.told_at = now;
+                pointer.owed = size.map(|(width, height)| RgfxPointerOver {
+                    header: event_header(RGFX_EVT_POINTER_OVER),
+                    display: over,
+                    x: middle(width),
+                    y: middle(height),
+                    buttons: pointer.buttons,
+                });
+            }
+        }
+    }
+
     /// [`PointerLink::takes_touches`].
     pub(crate) fn takes_touches(&self) -> bool {
         let epoch = self.epoch.load(Ordering::Acquire);
@@ -5649,6 +5739,7 @@ impl Shared {
         }
         let epoch = self.epoch.load(Ordering::Acquire);
         let now = now_ns();
+        let sizes = self.scanout_sizes();
         let goes_on = {
             let mut pointer = self.pointer.lock();
             let pointer = pointer.at(epoch);
@@ -5659,23 +5750,53 @@ impl Shared {
                 // told anew.
                 pointer.told = None;
                 pointer.owed = None;
+                pointer.pushes.end();
                 return true;
             }
             if pointer.told == Some((id, pointer.cursor)) {
-                // Told already: held until the cursor shows there, for a while at most.
-                return buttons_changed || now.saturating_sub(pointer.told_at) >= CROSSING_HOLD_NS;
+                // Told already: held until the cursor shows there, for a while at most, and while
+                // the guest's mouse still looks for the way.
+                return buttons_changed
+                    || !pointer.pushes.active()
+                        && now.saturating_sub(pointer.told_at) >= CROSSING_HOLD_NS;
             }
+            pointer.pushes.end();
             pointer.told = Some((id, pointer.cursor));
             pointer.told_at = now;
-            pointer.owed = Some(RgfxPointerOver {
-                header: event_header(RGFX_EVT_POINTER_OVER),
-                display: id,
-                x,
-                y,
-                buttons,
-            });
+            // Added in this fork: what a crossing does, for a guest whose cursor stays behind.
+            if CROSSINGS_LOGGED.fetch_add(1, Ordering::Relaxed) < CROSSINGS_LOGGED_MAX {
+                log::info!(
+                    "the pointer went over display {id} at {x},{y}, the guest's cursor on display {} at {:?}, the displays at {:?}",
+                    pointer.cursor,
+                    pointer.places[pointer.cursor as usize % pointer.places.len()],
+                    pointer.bounds
+                );
+            }
+            // A guest that says where its displays lie moves its cursor there itself. One that
+            // doesn't, an arm64 one, has its mouse take a cursor it shows there.
+            let on = pointer.cursor as usize;
+            let placed = |d: usize| pointer.bounds.get(d).is_some_and(Option::is_some);
+            let at = (!(placed(on) && placed(id as usize))
+                && self.driver_took(RGFX_FEATURE_POINTER_MOTION)
+                && pointer.shown.get(on).copied().flatten() == Some(true))
+            .then(|| pointer.cursor_at(&sizes))
+            .flatten();
+            if let Some(at) = at {
+                let from = pointer.cursor;
+                let report = pointer.pushes.begin(id, from, at, now);
+                pointer.push_motion(report);
+            } else {
+                pointer.owed = Some(RgfxPointerOver {
+                    header: event_header(RGFX_EVT_POINTER_OVER),
+                    display: id,
+                    x,
+                    y,
+                    buttons,
+                });
+            }
             buttons_changed
         };
+        self.post_motion(epoch, false);
         self.post_pointer(epoch, false);
         self.wake_for_pointer();
         goes_on
@@ -5706,6 +5827,7 @@ impl Shared {
             if !self.driver_took(RGFX_FEATURE_POINTER_OVER) {
                 return false;
             }
+            pointer.pushes.end();
             // Told anew each time, as the guest may not have carried out the last one.
             pointer.told = Some((id, pointer.cursor));
             pointer.told_at = now_ns();
@@ -5730,6 +5852,7 @@ impl Shared {
         let mut pointer = self.pointer.lock();
         let pointer = pointer.at(epoch);
         pointer.owed.is_some()
+            || pointer.pushes.active()
             || !pointer.motion.is_empty()
             || !pointer.scroll.is_empty()
             || pointer.settle.is_some_and(|settle| !settle.is_done())
@@ -8512,6 +8635,7 @@ impl Shared {
             self.post_stop(epoch);
         }
         // A POINTER_OVER the window's thread could not post, the motion, and a settle's asks.
+        self.push_on(epoch);
         self.post_pointer(epoch, true);
         self.post_motion(epoch, true);
         self.ask_for_settle(epoch, true);

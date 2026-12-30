@@ -146,7 +146,8 @@ pub static AMBROSIA_KVM: &[u8] = include_bytes!("../../../firmware/ambrosia/kvm.
 /// `BootArgs`: the kernel writes its console to the serial port, which goes to no file
 /// (crate::qemu). It lowers how often that boot's template migration fails by chance, and does not
 /// end it: the tries of reims-restore's finish stay needed (crates/reims-restore/docs/design.md,
-/// "The Data volume, by EACS", has the rates measured). No later boot has it.
+/// "The Data volume, by EACS", has the rates measured). In this fork a later boot has it with the VM's
+/// logs on, whose serial.log then has what the kernel and the display's kexts write.
 const FIRST_BOOT_ARGS: &str = "serial=3";
 
 /// The SIP flags, `CsrActiveConfig`, of the bundle of a VM with System Integrity Protection off
@@ -327,10 +328,10 @@ fn boot(vm: &Vm) -> Boot<'static> {
     }
 }
 
-/// The kernel command line `vm`'s bundle holds: [`FIRST_BOOT_ARGS`] while its first boot is left,
-/// and none after it.
+/// The kernel command line `vm`'s bundle holds: [`FIRST_BOOT_ARGS`] while its first boot is left or
+/// its logs are on, and none otherwise.
 fn boot_args(vm: &Vm) -> Option<&'static str> {
-    crate::first_boot::left(vm).then_some(FIRST_BOOT_ARGS)
+    (crate::first_boot::left(vm) || vm.config.logs.enabled).then_some(FIRST_BOOT_ARGS)
 }
 
 /// The `Kernel > Patch` entries of an arm64 VM's bundle: its own ([`vm_patches`]), then, where
@@ -1280,6 +1281,10 @@ mod tests {
             std::fs::remove_file(vm.dir.join(f)).unwrap();
         }
         assert!(!of(&vm).0.contains_key("BootArgs"));
+        // This fork's: a VM with its logs on has it at every boot.
+        let mut logged = vm;
+        logged.config.logs.enabled = true;
+        assert_eq!(of(&logged).0.remove("BootArgs"), Some("serial=3".into()));
         std::fs::remove_dir_all(&d).unwrap();
     }
 

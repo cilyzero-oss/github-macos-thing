@@ -1,0 +1,13 @@
+#!/bin/sh
+# Keeps the Mac's PC Updates tab as new as the PC's: launchd runs this as root, at the Mac's start and
+# every hour. The tab comes from the PC this Mac runs on, which has its disk and memory in its hands
+# anyway, and from nowhere else: on a network that is not the VM's own this does nothing.
+PC=10.0.2.2:8137
+[ -n "${PC_UPDATES_TEST:-}" ] || [ "$(route -n get default 2>/dev/null | awk '$1 == "gateway:" { print $2 }')" = 10.0.2.2 ] || exit 0
+new=$(curl -fsS --max-time 20 "http://$PC/tab-version" 2>/dev/null) || exit 0
+have=$(defaults read "/Library/PreferencePanes/PC Updates.prefPane/Contents/Info" CFBundleVersion 2>/dev/null) || exit 0
+case $new in '' | *[!0-9]*) exit 0 ;; esac
+[ "$new" -gt "$have" ] || exit 0
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+curl -fsS --max-time 120 "http://$PC/tab.pkg" -o "$tmp/tab.pkg" && installer -pkg "$tmp/tab.pkg" -target /

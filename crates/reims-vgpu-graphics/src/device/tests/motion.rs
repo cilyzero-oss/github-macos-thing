@@ -1776,3 +1776,59 @@ fn owed_steps_join_only_what_loses_nothing() {
     }
     assert!(rig.quiet_for(100), "nothing more");
 }
+
+/// A guest that shows its cursor and doesn't say where its displays lie has its mouse take the
+/// cursor onto the pointer's display: right first, then left, the pointer's positions held back
+/// meanwhile, and no `POINTER_OVER`; the way that led there is the first the next time (added in
+/// this fork).
+#[test]
+fn the_guests_mouse_takes_its_cursor_onto_a_display_of_no_known_place() {
+    let mut rig = motion_rig(2);
+    take_and_start(
+        &rig,
+        RGFX_FEATURE_POINTER_MOTION | RGFX_FEATURE_MULTI_DISPLAY | RGFX_FEATURE_POINTER_OVER,
+    );
+    for display in [0, 1] {
+        let room = RGFX_ALLOCATIONS_OFFSET + u64::from(display) * (64 << 20);
+        let mut set = RgfxSetScanout::read_from_bytes(&scanout(32, 16, 128, room)).unwrap();
+        set.display = display;
+        let seqno = rig.send(set.as_bytes().to_vec());
+        assert_eq!(rig.complete(), (seqno, RGFX_STATUS_OK));
+        moved(&mut rig, cursor_of(display, 16, 8, display == 0));
+    }
+    let link = rig.device.pointer_link();
+    let push = |rig: &mut Rig| {
+        let reports: Vec<_> = (0..16).map(|_| motion(rig)).collect();
+        assert!(reports.iter().all(|r| *r == reports[0]), "{reports:?}");
+        assert!(rig.event_now().is_none(), "no more");
+        reports[0]
+    };
+    assert!(!link.pointer_at(1, 5, 6, 0), "held");
+    let (dx, dy, wheel, buttons) = push(&mut rig);
+    assert!(dx > 0 && (dy, wheel, buttons) == (0, 0, 0));
+    // Held at the right edge: no display is there.
+    let mut lefts = 0;
+    for _ in 0..8 {
+        moved(&mut rig, cursor_of(0, 31, 8, true));
+        std::thread::sleep(Duration::from_millis(130));
+        rig.refresh();
+        assert!(!link.pointer_at(1, 5, 6, 0), "still held");
+        if push(&mut rig).0 < 0 {
+            lefts += 1;
+            break;
+        }
+    }
+    assert_eq!(lefts, 1);
+    moved(&mut rig, cursor_of(1, 20, 8, true));
+    moved(&mut rig, cursor_of(0, 0, 8, false));
+    assert!(link.pointer_at(1, 5, 6, 0), "the cursor is there");
+    rig.refresh();
+    assert!(rig.quiet_for(200));
+    // Back is right, and there again is left.
+    assert!(!link.pointer_at(0, 5, 6, 0));
+    assert!(push(&mut rig).0 > 0);
+    moved(&mut rig, cursor_of(1, 0, 8, false));
+    moved(&mut rig, cursor_of(0, 1, 8, true));
+    assert!(!link.pointer_at(1, 5, 6, 0));
+    assert!(push(&mut rig).0 < 0);
+}
