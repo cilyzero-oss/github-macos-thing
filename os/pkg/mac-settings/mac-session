@@ -95,6 +95,32 @@ screens_back() {
   if reims-ctl set "$name" --displays "$(cat "$data/displays-before")" >/dev/null 2>&1; then rm -f "$data/displays-before"; fi
 }
 
+# From the boot menu (mac dualboot) no desktop runs beside the Mac, which gets more memory than the size
+# it is set to for a window there: all but 9 GB of the PC's, as `mac` has it on a PC set up from USB, and
+# 7 GB less than is free at the most; or the GB that the file "memory" in reims-ctl's folder says. It is
+# set for this start alone: what it was is put back once the Mac runs. A start that failed goes on
+# without.
+memory() {
+  local was want total free
+  memory_back
+  [[ ${MAC_DUALBOOT:-} && ! ${plain:-} ]] && ! is suspended || return 0
+  was=$(sed -n 's/^memory_mib *= *\([0-9][0-9]*\)$/\1/p' "$data/vms/$name/vm.toml" 2>/dev/null | head -n 1)
+  [[ $was ]] || return 0
+  total=$(awk '/^MemTotal/ { print int($2 / 1048576) }' /proc/meminfo)
+  free=$(awk '/^MemAvailable/ { print int($2 / 1048576) }' /proc/meminfo)
+  want=$(cat "$data/memory" 2>/dev/null)
+  if [[ ! $want =~ ^[1-9][0-9]*$ ]]; then
+    want=$((total - 9 < free - 7 ? total - 9 : free - 7)); ((want <= 64)) || want=64
+    ((want * 1024 > was)) || return 0
+  fi
+  echo "$was" > "$data/memory-before"
+  reims-ctl set "$name" --memory "${want}G" >/dev/null 2>&1 || memory_back
+}
+memory_back() {
+  [[ -e $data/memory-before ]] || return 0
+  if reims-ctl set "$name" --memory "$(cat "$data/memory-before")M" >/dev/null 2>&1; then rm -f "$data/memory-before"; fi
+}
+
 menu() {
   while :; do
     front
@@ -132,14 +158,15 @@ fi
 while :; do
   clear
   if ! running && [[ ! -e $ran ]]; then
-    rm -f "$off"; screens
+    rm -f "$off"; screens; memory
     args=(--extra-args=-no-reboot)
     if is suspended; then args=(); fi # it comes back as it ran, and takes none
     # Not waited for once macOS runs: how macOS ends is what counts, even where its start hangs.
     mac start "${args[@]}" >"$log" 2>&1 </dev/null & start=$!
     while kill -0 $start 2>/dev/null && ! running; do sleep 1; done
+    memory_back
     if ! running && ! wait $start; then
-      screens_back; front; cat "$log"
+      plain=1; screens_back; front; cat "$log"
       say "macOS did not start."
       menu; continue
     fi

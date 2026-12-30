@@ -112,7 +112,7 @@ User=$user
 PAMName=login
 WorkingDirectory=$home
 Environment="PATH=$LIB/bin:$home/.cargo/bin:$repo/bin:/usr/local/bin:/usr/bin" SHELL=/bin/bash
-Environment=MAC_BOOT_ENTRY=$([[ $(bootctl status 2>/dev/null) != *"Current Entry:"* ]] || echo macos.conf)
+Environment=MAC_DUALBOOT=1 MAC_BOOT_ENTRY=$([[ $(bootctl status 2>/dev/null) != *"Current Entry:"* ]] || echo macos.conf)
 Environment=XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway WLR_RENDERER_ALLOW_SOFTWARE=1 SWAY_UNSUPPORTED_GPU=true $layout
 ExecStart=/usr/bin/sway --config $LIB/sway.conf
 TTYPath=/dev/tty1
