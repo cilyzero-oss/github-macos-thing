@@ -58,18 +58,22 @@ pc()      { systemctl "$@" && { trap '' INT QUIT; exec sleep infinity; }; }
 # macOS's Restart restarts the PC, back into macOS where that is not what the PC starts by itself.
 again()   { [[ -n ${MAC_BOOT_ENTRY:-} ]] && pc reboot --boot-loader-entry="$MAC_BOOT_ENTRY"; pc reboot; }
 
-# The Mac has a display for each of the PC's screens, up to 4, and its window N fills screen N. The
-# first is the one that has workspace 1. The Mac counts its displays as it starts. The number that was
+# The Mac fills one of the PC's screens, the one that has workspace 1, and the others are off: with
+# several displays macOS can take another as its main one, and its sign-in and cursor are then not
+# where they are looked for. A number in reims-ctl's folder, in the file "screens", up to 4, has it
+# take so many: window N then fills screen N. The Mac counts its displays as it starts. The number that was
 # set before is put back once it has ended, for the Mac in a window on the desktop (mac dualboot).
 screens() {
-  local out n=0 now by title
+  local out n=0 now by title most
+  most=$(cat "$data/screens" 2>/dev/null); [[ $most == [1-4] ]] || most=1
   while read -r out; do
+    if ((n == most)); then swaymsg "output $out disable" >/dev/null; continue; fi
     n=$((n + 1))
     swaymsg "workspace $n output $out" >/dev/null
     swaymsg "workspace number $n" >/dev/null
     title='^Reims vGPU(?! .port [1-9])'; if ((n > 1)); then title="^Reims vGPU .port $((n - 1))[)]"; fi
     for by in app_id class; do swaymsg "assign [$by=\"^reims-vgpu\$\" title=\"$title\"] workspace number $n" >/dev/null; done
-  done < <(swaymsg -t get_outputs | jq -r 'map(select(.active)) | sort_by(.current_workspace != "1", .rect.x) | .[:4][] | .name')
+  done < <(swaymsg -t get_outputs | jq -r 'map(select(.active)) | sort_by(.current_workspace != "1", .rect.x) | .[] | .name')
   swaymsg "workspace number 1" >/dev/null
   ((n)) || return 0
   now=$(displays)
