@@ -27,13 +27,13 @@ the update. GitHub builds the same in the [Mini Linux](../.github/workflows/mini
 Write the image to a stick, turn Secure Boot off and SVM on, and start the PC from the stick. It asks how:
 
 1. **Next to the system that is there**, in one of these places:
+   - **Unused space** on a disk, 100 GB at least.
+   - **Space from a partition** (ext4, btrfs or Windows' NTFS), which is made smaller. It keeps its files,
+     but what is in the space has to be moved: the installer shows how much that is for each size.
+     Turning the PC off halfway can destroy files: have a copy of what you can't lose. It can't take from encrypted, LVM or RAID partitions, nor on a disk with the old MBR table.
    - **A folder on a Linux's ext4 partition**, `/macos-on-a-pc`, where that has 100 GB free. It takes about a
      minute, and no partition is moved or resized. That Linux's boot partition gets macOS's kernel and an
      entry in its systemd-boot menu, or a menu of its own beside GRUB.
-   - **Unused space** on a disk, 100 GB at least.
-   - **Space from a partition** (ext4, btrfs or Windows' NTFS), which is made smaller. It keeps its files,
-     but this can take an hour, and turning the PC off halfway can destroy files: have a copy of what you
-     can't lose. It can't take from encrypted, LVM or RAID partitions, nor on a disk with the old MBR table.
 
    Each start then has a menu for 5 seconds, with macOS and the other systems. It refuses where the other
    system sleeps on the disk (hibernation, Windows' fast start).

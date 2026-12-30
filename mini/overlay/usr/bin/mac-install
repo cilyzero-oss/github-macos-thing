@@ -250,6 +250,37 @@ folder_room() {
   umount $other
 }
 
+# What an ext4 has beyond each size: writes to $moves, for each group of blocks from the last one on,
+# where it begins and the bytes from there on that would have to be moved, both from the start of $1.
+moves=/run/mac-install/moves
+measure() {
+  local a b
+  # A group's own tables aren't moved. They are in the first of sixteen groups, so this is right over some.
+  dumpe2fs "$1" 2>/dev/null | awk '/^Block size:/ { bs = $3 } /^Blocks per group:/ { per = $4 } /^Inode blocks per group:/ { own = $5 + 2 }
+    /^Group [0-9]+:/ { g = $2 + 0; if (g > last) last = g } / free blocks, / { used[g] = per - $1 - own }
+    END { for (g = last; g >= 0; g--) { sum += used[g]; printf "%.0f %.0f\n", g * per * bs, (sum > 0 ? sum * bs : 0) } }' >$moves
+  # How fast the disk reads, in bytes a second.
+  a=${EPOCHREALTIME/./}; dd if="$1" of=/dev/null bs=1M count=200 iflag=direct 2>/dev/null; b=${EPOCHREALTIME/./}
+  speed=$((200 * MIB * 1000 / ((b - a) / 1000 + 1)))
+}
+# Sets text to what giving $2 GB costs: every byte is read and written again, and small files are slower.
+cost() {
+  local m s; m=$(awk -v end=$(($(get SIZE "$1") - $2 * GB)) '$1 < end { print n + 0; exit } { n = $2 }' $moves)
+  s=$((${m:-0} * 3 / speed + 60)); text="moves $(gb "${m:-0}") GB of files, about $(((s + 59) / 60)) min"
+}
+# Asks how much a new partition gets, where that has a price: sets size, or leaves it empty for a number.
+choose_size() {
+  local g text sizes=() rows_=()
+  title "How large macOS gets"; say "Looking at ${at#/dev/}..."; wait_for; measure "$at"
+  for g in 100 150 200 250 400; do
+    ((g >= MIN && g <= most)) || continue
+    cost "$at" $g; sizes+=($g) rows_+=("$g GB: $text")
+  done
+  title "How large macOS gets"; say "What ${at#/dev/} has in that space must be moved first." "The times are a guess from how fast the disk is."
+  pick "How many GB" "${rows_[@]}" "Another size"
+  size=${sizes[$picked]:-}
+}
+
 # The places beside another system: "free|DISK|START|BYTES", with START in sectors,
 # "folder|DISK|PARTITION|BYTES|OLD" or "take|DISK|PARTITION|BYTES"; and why the others are none.
 places=() cannot=()
@@ -282,7 +313,7 @@ beside() {
       cannot+=("${p#/dev/} ($(gb "$(get SIZE "$p")") GB, $(get FSTYPE "$p")): $why")
     done
   done
-  places=("${folders[@]}" "${places[@]}" "${takes[@]}")
+  places=("${places[@]}" "${takes[@]}" "${folders[@]}")
 }
 pick() { # what it asks, then the choices: sets picked to a choice's index
   local n c i=0
@@ -325,11 +356,11 @@ case $how in
     for c in "${places[@]}"; do
       IFS='|' read -r kind d at n old <<<"$c"
       if [[ $kind == folder ]]; then
-        texts+=("In a folder on ${at#/dev/} ($(gb "$n") GB free). Fast: nothing is moved or resized.${old:+ The macOS that is in it now is deleted.}")
-      elif [[ $kind == free ]]; then texts+=("The unused $(gb "$n") GB on $(name "$d")")
+        texts+=("No new partition: in a folder on ${at#/dev/} ($(gb "$n") GB free). Fast: nothing is moved or resized.${old:+ The macOS that is in it now is deleted.}")
+      elif [[ $kind == free ]]; then texts+=("A new partition in the unused $(gb "$n") GB on $(name "$d")")
       else
         l=$(get LABEL "$at")
-        texts+=("Make ${at#/dev/} smaller ($(get FSTYPE "$at")${l:+ \"$l\"}, $(gb "$(get SIZE "$at")") GB). It can give up to $(gb "$n") GB. SLOW: up to an hour.")
+        texts+=("A new partition: makes ${at#/dev/} smaller ($(get FSTYPE "$at")${l:+ \"$l\"}, $(gb "$(get SIZE "$at")") GB). It can give up to $(gb "$n") GB.")
       fi
     done
     title "Next to what is on this PC"
@@ -337,8 +368,11 @@ case $how in
     IFS='|' read -r kind disk at n old <<<"${places[$picked]}"
     if [[ $kind == folder ]]; then folder=$at; else
     most=$(gb "$n") best=$most; [[ $kind == free ]] || { best=$((most * 2 / 3)); ((best <= 250)) || best=250; ((best >= MIN)) || best=$MIN; }
-    title "How large macOS gets"; say "Enter alone gives it $best GB."
-    ask "How many GB for macOS, from $MIN to $most? [$best]"; size=${reply:-$best}
+    size=; [[ $kind != take || $(get FSTYPE "$at") != ext4 ]] || choose_size
+    if [[ ! $size ]]; then
+      title "How large macOS gets"; say "Enter alone gives it $best GB."
+      ask "How many GB for macOS, from $MIN to $most? [$best]"; size=${reply:-$best}
+    fi
     [[ $size =~ ^[0-9]{1,6}$ ]] && ((10#$size >= MIN && 10#$size <= most)) || no "\"$size\" isn't from $MIN to $most. Nothing was changed."
     new=$((10#$size * GB / MIB * MIB))
     if [[ $kind == take ]]; then from=$at; else start=$at; fi
@@ -377,7 +411,7 @@ elif [[ $how == 1 ]]; then
   say "  - macOS gets $size GB, in two new partitions."
   say "  - The PC then starts with a menu: macOS after 5 seconds, or the system you choose."
   if [[ $from ]]; then
-    say "" "This can take from minutes to an hour, and the PC MUST STAY ON all that time: turning it off halfway can destroy files. Have a copy of those you can't lose."
+    say "" "The PC MUST STAY ON until this is done: turning it off halfway can destroy files. Have a copy of those you can't lose."
   fi
   word=yes; ask "Type \"yes\" to do this, or press Enter to stop"
 else

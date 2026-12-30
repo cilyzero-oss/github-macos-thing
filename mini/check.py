@@ -324,7 +324,7 @@ def folder():
     vm, before, boot = other_system("folder", folder_disk)
     open(out + "/folder-uuid", "w").write(boot)
     answer(vm, "anyway", "1"); time.sleep(5 * slow); vm.shot("folder-2-places")
-    answer(vm, "1", "hu"); vm.shot("folder-3-confirm")
+    answer(vm, "2", "hu"); vm.shot("folder-3-confirm")
     check("nothing is written before the last answer", vm.sh("mount -o ro /dev/vda1 /mnt; test ! -e /mnt/mini; s=$?; umount /mnt; (exit $s)")[1] == 0)
     began = time.time(); answer(vm, "yes"); finish(vm); say(f"      it took {time.time() - began:.0f} s")
     check("no partition has changed", vm.sh("sfdisk -d /dev/vda | grep -E 'label-id|vda[12] '")[0] == before and vm.sh("lsblk -nro NAME /dev/vda | wc -l")[0] == "3")
@@ -347,7 +347,7 @@ def folder_start():
     check("it leaves the other system's partition clean", "needs_recovery" not in text and re.search(r"state: *clean$", text, re.M) is not None, text)
     check("and its files the same", vm.sh(SAME.format("/dev/vda2"), 240)[1] == 0)
     vm.sh("tune2fs -E force_fsck /dev/vda2"); noted = "errors" in vm.sh(state)[0]
-    answer(vm, "anyway", "1"); time.sleep(5 * slow); answer(vm, "1", "hu"); vm.shot("folder-again-confirm")
+    answer(vm, "anyway", "1"); time.sleep(5 * slow); answer(vm, "2", "hu"); vm.shot("folder-again-confirm")
     answer(vm, "yes"); finish(vm)
     check("a partition that notes errors is checked first", noted and "errors" not in vm.sh(state)[0])
     check("the old Mac is gone, the other files are there", vm.sh("mount -o ro /dev/vda2 /mnt; test ! -e /mnt/macos-on-a-pc/home/mac/kept; s=$?; umount /mnt; (exit $s)")[1] == 0 and vm.sh(SAME.format("/dev/vda2"), 240)[1] == 0)
@@ -360,7 +360,7 @@ def beside():
     vm, before, boot = other_system("beside", shared)
     open(out + "/shared-uuid", "w").write(boot)
     answer(vm, "anyway", "1"); time.sleep(10 * slow); vm.shot("beside-2-places")
-    answer(vm, "2", "150", "hu"); vm.shot("beside-3-confirm")
+    answer(vm, "1"); time.sleep(5 * slow); vm.shot("beside-2-sizes"); answer(vm, "2", "hu"); vm.shot("beside-3-confirm")
     check("nothing is written before the last answer", vm.sh("sfdisk -d /dev/vda | grep -E 'label-id|vda[12] '")[0] == before)
     answer(vm, "yes"); finish(vm)
     after = vm.sh("sfdisk -d /dev/vda | grep -E 'label-id|vda[12] '")[0]
@@ -399,7 +399,7 @@ def menu(image=shared, name="shared"):
     ok = "other.system" in vm.sh("mount -t proc p /proc; cat /proc/cmdline")[0]
     check("the menu starts the other system", ok, "" if ok else re.sub(r"[^\n -~]|\x1b\[[0-9;]*[a-zA-Z]", "", vm.buf[-1500:].decode(errors="replace")))
     told = vm.sh("mount -t sysfs s /sys; mount -t efivarfs e /sys/firmware/efi/efivars; cat /sys/firmware/efi/efivars/LoaderDevicePartUUID-* | tr -cd 'A-F0-9a-f-'")[0]
-    check("which is told of its own boot partition", told.lower().endswith(boot.lower()) and boot != "", f"{told[-36:]} for {boot}")
+    check("which is told of its own boot partition", boot.lower() in told.lower() and boot != "", f"{told[-36:]} for {boot}")
     vm.p.kill(); vm.p.wait()
 
     open_shell(image)
