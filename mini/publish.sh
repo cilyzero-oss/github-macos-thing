@@ -48,13 +48,13 @@ N
   }
   for f in "$dir/macos-pc-mini-$v"{-sources.tar,.img,.tar} "$dir/mini-SHA256SUMS" "$dir/mini-latest.txt"; do put mini "$f"; done
   gh release edit mini --prerelease --latest=false --title "Mini Linux" --notes-file "$dir/notes.md"
-  gh release view mini --json assets --jq '.assets[].name' | grep '^macos-pc-mini-' | grep -vF "macos-pc-mini-$v" |
+  gh release view mini --json assets --jq '.assets[].name' | sed -n "/^macos-pc-mini-$v/d; /^macos-pc-mini-/p" |
     while read -r f; do gh release delete-asset mini "$f" -y; done
   # Systems installed before 2026-12-31 look for these two files on the latest release instead.
   latest=$(gh release view --json tagName --jq .tagName)
   [[ $latest != mini ]] || die "the mini release must not be the latest one"
   for f in "$dir/macos-pc-mini-$v.tar" "$dir/mini-latest.txt"; do put "$latest" "$f"; done
-  gh release view "$latest" --json assets --jq '.assets[].name' | grep '^macos-pc-mini-' | grep -vF "macos-pc-mini-$v" |
+  gh release view "$latest" --json assets --jq '.assets[].name' | sed -n "/^macos-pc-mini-$v/d; /^macos-pc-mini-/p" |
     while read -r f; do gh release delete-asset "$latest" "$f" -y; done ;;
 *) die "sources OUTPUT DIR, or release DIR COMMIT" ;;
 esac
