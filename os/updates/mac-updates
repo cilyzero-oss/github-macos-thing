@@ -5,6 +5,7 @@ It looks for updates of macOS on a PC, installs them where that is turned on, an
 that goes, over HTTP on 127.0.0.1, which the Mac's user networking has at 10.0.2.2. `mac updates`
 sets it up as a service of the user's. It updates with `reims-ctl update`, which follows the
 checkout's own remote or this repository's releases: nothing that asks can name another source.
+On the mini Linux (mini/) that is `mac-update`, which replaces the whole system under the Mac.
 
   GET  /status    what the tab shows, as JSON
   GET  /mac       the script that adds the tab to the Mac
@@ -26,6 +27,10 @@ VM = os.environ.get("MAC_VM", "mac")
 FIRST, EVERY, RETRY, FAILED = 300, 6 * 3600, 600, 24 * 3600  # seconds
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 REF = "refs/mac-updates/latest"
+# The mini Linux: its version, its boot partition's folder, and where its updates are.
+MINI = Path(os.environ.get("MAC_MINI_VERSION", "/usr/lib/mac-session/version"))
+MINI_BOOT = Path(os.environ.get("MAC_MINI_BOOT", "/efi"))
+MINI_FEED = os.environ.get("MAC_MINI_FEED", "https://github.com/cilyzero-oss/github-macos-thing/releases/download/mini/mini-latest.txt")
 
 
 def git(repo, *args, timeout=120):
@@ -46,6 +51,41 @@ def write(path, text, mode=0o644):
     new.replace(path)
 
 
+class Mini:
+    """The mini Linux's updates. A version is a whole system beside the one that runs; the PC starts
+    the newest, and goes back to the other by itself where the new one fails to start three times."""
+    VALID = re.compile(r"[0-9]{8}\.[0-9]{4}")
+
+    def runs(self):
+        return MINI.read_text().strip()
+
+    def entry(self, sign):
+        """The newest version, newer than the one that runs, that waits for a restart ("waits") or did not start ("fell")."""
+        found = []
+        for f in (MINI_BOOT / "loader/entries").glob("macos-*.conf"):
+            # macos-VERSION+LEFT-DONE.conf: systemd-boot counts the tries in the name.
+            if m := re.fullmatch(r"macos-([0-9]{8}\.[0-9]{4})(?:\+([0-9]+)(?:-[0-9]+)?)?\.conf", f.name):
+                fell = m[2] is not None and int(m[2]) == 0
+                if m[1] > self.runs() and fell == (sign == "fell"):
+                    found.append(m[1])
+        return max(found, default="")
+
+    def look(self):
+        """The newest version, and what is new since the one that is installed."""
+        p = subprocess.run(["curl", "-fsSL", "--max-time", "60", MINI_FEED], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=90, check=False)
+        if p.returncode:
+            raise RuntimeError(f"The check for updates failed: {p.stderr.strip()[:200] or 'no answer'}")
+        # "VERSION SHA256", then a line "VERSION WHAT" for each change.
+        first, *rest = p.stdout.splitlines() or [""]
+        new = first.split(" ")[0]
+        if not self.VALID.fullmatch(new):
+            raise RuntimeError("The check for updates failed: the newest version can't be read")
+        have = self.entry("waits") or self.runs()
+        lines = [line.split(" ", 1) for line in rest]
+        return new, [line[1] for line in lines if len(line) == 2 and self.VALID.fullmatch(line[0]) and line[0] > have][:50]
+
+
 class Updater:
     def __init__(self):
         self.lock = threading.Lock()
@@ -57,6 +97,11 @@ class Updater:
         self.reason = ""  # and why
         self.child = None
         self.me = self.sum_of_me()
+        self.mini = Mini() if MINI.is_file() else None
+        if self.mini and (fell := self.mini.entry("fell")):
+            # Only the button tries this one again.
+            self.failed = (fell, float("inf"))
+            self.reason = self.error = f"Version {fell} did not start on this PC, so it went back to {self.mini.runs()}."
 
     # --- what is installed ---
 
@@ -74,6 +119,8 @@ class Updater:
 
     def installed(self):
         try:
+            if self.mini:
+                return self.mini.entry("waits") or self.mini.runs()
             if f := self.version_file():
                 # "NAME VERSION", then lines on the build.
                 return (f.read_text().split("\n", 1)[0].split() or [""])[-1]
@@ -91,6 +138,8 @@ class Updater:
 
     def restart(self):
         """What makes the Mac that runs now use what is installed: "pc", "mac", or "" for nothing."""
+        if self.mini:
+            return "pc" if self.mini.entry("waits") else ""
         try:
             pid = int((DATA / "vms" / VM / "qemu.pid").read_text())
             runs = os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")
@@ -112,7 +161,7 @@ class Updater:
     def linux_step(self):
         """Whether the boot entry's part that belongs to root is older than the checkout's."""
         try:
-            if self.version_file() or not DUALBOOT.is_dir():
+            if self.mini or self.version_file() or not DUALBOOT.is_dir():
                 return False
             return (OWN / "entry-sum").read_text().strip() != self.entry_sum(Path(self.record()["repo"]))
         except (OSError, KeyError, tomllib.TOMLDecodeError):
@@ -130,6 +179,9 @@ class Updater:
     # --- the work, all of it on one thread ---
 
     def look(self):
+        if self.mini:
+            self.latest, self.changes = self.mini.look()
+            return
         if self.version_file():
             return  # `reims-ctl update` looks by itself, and downloads only what is newer
         r = self.record()
@@ -147,6 +199,8 @@ class Updater:
             self.changes = git(repo, "log", "-n", "50", "--no-merges", "--format=%s", span).splitlines()
 
     def newer(self):
+        if self.mini:
+            return self.latest > self.installed()
         return bool(self.latest) and self.latest != self.installed()
 
     def step(self, install):
@@ -158,7 +212,9 @@ class Updater:
             self.checked = time.time()
             packed = bool(self.version_file())
             tried = self.failed[0] == (self.latest or "release") and time.time() - self.failed[1] < FAILED
-            if install or (self.auto() and (packed or self.newer()) and not tried):
+            if self.mini and not self.newer():
+                pass  # what is newest is there already, and may wait for its first start
+            elif install or (self.auto() and (packed or self.newer()) and not tried):
                 self.phase = "installing"
                 self.install()
         except (OSError, KeyError, RuntimeError, subprocess.SubprocessError, tomllib.TOMLDecodeError) as e:
@@ -186,22 +242,29 @@ class Updater:
 
     def install(self):
         ctl = shutil.which("reims-ctl")
+        what = ["sudo", "-n", "mac-update"] if self.mini else [ctl, "update"]
         if not ctl:
             raise RuntimeError("reims-ctl is missing: run ./mac setup in Linux")
         OWN.mkdir(parents=True, exist_ok=True)
         env = os.environ | {"REIMS_INSTALL_SKIP_HOST_CHECKS": "1", "GIT_TERMINAL_PROMPT": "0"}
         last = ""
         with open(LOG, "w") as log:
-            self.child = subprocess.Popen([ctl, "update"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            self.child = subprocess.Popen(what, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                           stderr=subprocess.STDOUT, text=True, errors="replace", env=env,
                                           preexec_fn=self.gentle)
             for line in self.child.stdout:
+                # curl's meter, a line for each second: percent, size, percent, ...
+                if m := re.match(r"\s*(\d+)\s+[\d.]+[kMGT]?\s+\d+\s", line):
+                    self.line = f"Downloading, {m[1]}% done"
+                    continue
+                if re.match(r"\s*(% Total|Dload)\b", line):
+                    continue
                 log.write(line)
                 log.flush()
                 if line := ANSI.sub("", line).strip():
                     self.line = line[:200]
-                    if re.match(r"(error|fatal)\b", line, re.I) or not last:
-                        last = line[:300]
+                    if re.match(r"(error|fatal|mac-update:|curl:)", line, re.I) or not last:
+                        last = line.removeprefix("mac-update: ")[:300]
             code = self.child.wait()
             self.child = None
         if code:
@@ -210,7 +273,8 @@ class Updater:
             raise RuntimeError(self.reason)
         self.failed = ("", 0.0)
         self.look()
-        self.renew_session()
+        if not self.mini:
+            self.renew_session()
 
     def ask(self, what):
         with self.lock:
