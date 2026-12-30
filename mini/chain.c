@@ -3,21 +3,35 @@
 #include <efi.h>
 #include <efilib.h>
 
-static BOOLEAN is_partition(EFI_HANDLE handle, const CHAR16 *uuid) {
+// A partition's UUID as its table has it. Compared as bytes: the library's own comparison of text takes
+// capitals for others where a firmware has no collation protocol, as newer ones don't.
+static BOOLEAN parse(const CHAR16 *text, UINT8 uuid[16]) {
+  static const UINT8 place[16] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
+  UINTN n = 0;
+  ZeroMem(uuid, 16);
+  for (; *text; text++) {
+    CHAR16 c = *text; UINT8 digit;
+    if (c == L'-') continue;
+    if (c >= L'0' && c <= L'9') digit = c - L'0';
+    else if ((c | 0x20) >= L'a' && (c | 0x20) <= L'f') digit = (c | 0x20) - L'a' + 10;
+    else return FALSE;
+    if (n >= 32) return FALSE;
+    uuid[place[n / 2]] = uuid[place[n / 2]] << 4 | digit; n++;
+  }
+  return n == 32;
+}
+
+static BOOLEAN is_partition(EFI_HANDLE handle, const UINT8 uuid[16]) {
   EFI_DEVICE_PATH *node = DevicePathFromHandle(handle);
   for (; node && !IsDevicePathEnd(node); node = NextDevicePathNode(node)) {
     if (DevicePathType(node) != MEDIA_DEVICE_PATH || DevicePathSubType(node) != MEDIA_HARDDRIVE_DP) continue;
     HARDDRIVE_DEVICE_PATH *hd = (HARDDRIVE_DEVICE_PATH *)node;
-    if (hd->SignatureType != SIGNATURE_TYPE_GUID) return FALSE;
-    EFI_GUID guid; CHAR16 text[40];
-    CopyMem(&guid, hd->Signature, sizeof guid);
-    GuidToString(text, &guid);
-    return StriCmp(text, uuid) == 0;
+    return hd->SignatureType == SIGNATURE_TYPE_GUID && CompareMem(hd->Signature, uuid, 16) == 0;
   }
   return FALSE;
 }
 
-static EFI_HANDLE find(const CHAR16 *uuid) {
+static EFI_HANDLE find(const UINT8 uuid[16]) {
   EFI_HANDLE *handles = NULL, found = NULL; UINTN n = 0;
   if (EFI_ERROR(LibLocateHandle(ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &n, &handles))) return NULL;
   for (UINTN i = 0; i < n && !found; i++) if (is_partition(handles[i], uuid)) found = handles[i];
@@ -52,14 +66,15 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *table) {
   EFI_LOADED_IMAGE *self; EFI_HANDLE next = NULL, partition;
   EFI_STATUS status = uefi_call_wrapper(BS->HandleProtocol, 3, image, &LoadedImageProtocol, (void **)&self);
   if (EFI_ERROR(status)) return status;
-  CHAR16 uuid[37], path[256]; UINTN i = 0, p = 0, max = self->LoadOptionsSize / sizeof(CHAR16);
+  CHAR16 text[37], path[256]; UINT8 uuid[16]; UINTN i = 0, p = 0, max = self->LoadOptionsSize / sizeof(CHAR16);
   const CHAR16 *options = self->LoadOptions;
-  for (; i < max && i < 36 && options[i] && options[i] != L' '; i++) uuid[i] = options[i];
-  uuid[i] = 0;
+  for (; i < max && i < 36 && options[i] && options[i] != L' '; i++) text[i] = options[i];
+  text[i] = 0;
   while (i < max && options[i] == L' ') i++;
   for (; i < max && options[i] && options[i] != L' ' && p < 255; i++) path[p++] = options[i];
   path[p] = 0;
 
+  if (!parse(text, uuid)) return EFI_INVALID_PARAMETER;
   partition = find(uuid);
   if (!partition) { connect_all(); partition = find(uuid); }
   status = EFI_NOT_FOUND;
