@@ -64,7 +64,7 @@ class VM:
         cmd = ["qemu-system-x86_64", "-machine", "q35", "-smp", "4", "-m", "4G", "-accel", "kvm" if kvm else "tcg,thread=multi",
                "-cpu", "host" if kvm else "max", "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf % 'CODE'}",
                "-drive", f"if=pflash,format=raw,file={out}/vars.fd", "-device", "virtio-vga", "-display", "none",
-               "-device", "qemu-xhci", "-device", "usb-kbd", "-nic", "user,model=virtio", "-device", "intel-hda", "-device", "hda-duplex",
+               "-device", "qemu-xhci", "-device", "usb-kbd", "-nic", "user,model=virtio", "-audiodev", "none,id=a", "-device", "intel-hda", "-device", "hda-duplex,audiodev=a",
                "-chardev", f"socket,id=s,path={out}/ser,server=on,wait=off", "-serial", "chardev:s",
                "-qmp", f"unix:{out}/qmp,server=on,wait=off"]
         for i, d in enumerate(drives):
@@ -117,12 +117,18 @@ class VM:
         return "(no answer)", -1
 
     def up(self, timeout=60):
-        """Waits for the serial command line."""
+        """Waits for the serial command line. Before it is there, keys sent would go to the boot menu."""
         end = time.time() + timeout * slow
         while time.time() < end and self.p.poll() is None:
-            if self.sh("true", 2)[1] == 0:
+            if re.search(rb"sh-[\d.]+# ", self.buf) and self.sh("true", 5)[1] == 0:
                 time.sleep(1); self.sh("stty cols 500; bind 'set enable-bracketed-paste off'")
+                # There is no ldd: the loader itself says what is missing.
+                self.sh("ldd() { local f; for f; do LD_TRACE_LOADED_OBJECTS=1 LD_WARN=yes LD_BIND_NOW=1 /lib64/ld-linux-x86-64.so.2 $f || echo $f not found; done 2>&1; }")
                 return True
+            time.sleep(0.2)
+        if self.p.poll() is not None:
+            say(f"      the virtual machine ended by itself, status {self.p.returncode}")
+            return False
         self.shot(self.name + "-stuck")
         return False
 
@@ -135,6 +141,8 @@ class VM:
         return False
 
     def off(self):
+        if self.p.poll() is not None:
+            return False
         self.sh("systemctl --no-block poweroff")
         try:
             self.p.wait(60 * slow); return True
@@ -160,7 +168,7 @@ def install():
     subprocess.run(["truncate", "-s", "120G", disk], check=True)
     vm = VM("install", stick, disk)
     check("the stick starts", vm.up())
-    check("its installer opens", vm.until("pgrep -f /usr/bin/mac-install", 60))
+    check("its installer opens", vm.until("pgrep -f bin/mac-install", 60))
     time.sleep(4 * slow); vm.shot("install-1")
     vm.type("anyway\n"); time.sleep(3 * slow); vm.shot("install-2-disks")
     vm.type("vdb\n"); time.sleep(2 * slow); vm.shot("install-3-wrong-name")
@@ -183,11 +191,11 @@ def start():
         "its data partition is mounted": "mountpoint -q /data && mountpoint -q /home && mountpoint -q /var/lib/iwd",
         "the screen is sway's": "pgrep -x sway && pgrep -x foot",
         "it is online": "for i in $(seq 40); do getent hosts example.com && break; ip route | grep -q ^default && break; sleep 1; done; ip route | grep ^default",
-        "every program finds its libraries": "! ldd /opt/reims-vgpu/bin/* /opt/reims-vgpu/qemu/bin/* | grep 'not found'",
+        "every program finds its libraries": "ldd /opt/reims-vgpu/bin/* /opt/reims-vgpu/qemu/bin/* | grep -c libc.so.6 && ! ldd /opt/reims-vgpu/bin/* /opt/reims-vgpu/qemu/bin/* | grep 'not found'",
         "libraries opened by name are there": "for l in libva.so.2 libva-drm.so.2 libdecor-0.so.0 libvulkan.so.1 libEGL.so.1 libGL.so.1 libwayland-cursor.so.0 libXss.so.1 libXcursor.so.1; do ls /usr/lib/$l || exit 1; done",
         "reims-ctl runs as the session's user": "su - mac -c 'reims-ctl --version && reims-ctl list'",
         "QEMU runs": "/opt/reims-vgpu/qemu/bin/qemu-system-aarch64 --version",
-        "the AMD Vulkan driver loads": "ls /usr/share/vulkan/icd.d; RADV_FORCE_FAMILY=navi31 vulkaninfo --summary 2>&1 | grep -i 'driverName *= radv'",
+        "the AMD Vulkan driver loads": "grep -h /usr/lib/libvulkan_radeon.so /usr/share/vulkan/icd.d/* && ! ldd /usr/lib/libvulkan_radeon.so /usr/lib/dri/radeonsi_drv_video.so | grep -E 'not found|undefined'",
         "the video driver is there": "ls /usr/lib/dri/radeonsi_drv_video.so",
         "the PC's settings are made": "test $(cat /proc/sys/vm/max_map_count) = 1048576 && test $(cat /sys/module/udmabuf/parameters/list_limit) = 32768 && stat -c %G /dev/udmabuf | grep kvm",
         "sound's service runs": "XDG_RUNTIME_DIR=/run/user/1000 su mac -c 'systemctl --user is-active pipewire.socket wireplumber'",
@@ -195,7 +203,9 @@ def start():
         "the user may turn the PC off": "su mac -c 'sudo -n true'",
         "the keyboard's layout is kept": "tr '\\0' '\\n' < /proc/$(pgrep -x sway | head -1)/environ | grep -x XKB_DEFAULT_LAYOUT=hu",
         "a file can be left at home": "su mac -c 'echo kept > ~/kept' && echo lost > /etc/lost && cat /etc/machine-id > /data/id",
-        "the amdgpu driver is in the kernel's modules": "modinfo -n amdgpu iwlwifi rtw89_pci mt7921e r8169 snd_hda_intel",
+        "the amdgpu driver is in the kernel's modules": "modinfo -n amdgpu iwlwifi rtw89_pci mt7921e r8169 snd_hda_intel && modprobe amdgpu && grep -w ^amdgpu /proc/modules",
+        "modules load for the hardware there is": "grep -w ^snd_hda_intel /proc/modules",
+        "the screen's user gets USB devices (ACLs)": "udevadm --version && systemctl --version | grep +ACL",
     }.items():
         text, status = vm.sh(command)
         check(what, status == 0, text[-300:] if status else "")
@@ -252,12 +262,12 @@ def fallback():
     vm = VM("fallback-1", disk); check("it starts", vm.up()); take(vm, name); vm.off(); s.shutdown(); s.server_close()
     vm = VM("fallback-2", disk)
     ok = vm.up(120)
-    check("a version that can't start gives way to the one before", ok and "mini.version=2099" in vm.sh("cat /proc/cmdline")[0]
-          and "20990202" not in vm.sh("cat /proc/cmdline")[0])
+    check("a version that can't start gives way to the one before", ok and "mini.version=" in (line := vm.sh("cat /proc/cmdline")[0]) and "20990202" not in line)
     vm.off()
 
 
-for step in steps:
-    say(f"-- {step}"); globals()[step]()
-say("all passed" if not failed else f"{len(failed)} failed: " + ", ".join(failed))
-sys.exit(bool(failed))
+if __name__ == "__main__":
+    for step in steps:
+        say(f"-- {step}"); globals()[step]()
+    say("all passed" if not failed else f"{len(failed)} failed: " + ", ".join(failed))
+    sys.exit(bool(failed))

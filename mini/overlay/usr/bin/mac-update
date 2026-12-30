@@ -19,7 +19,7 @@ if [[ ${1:-} == --entry ]]; then entry "$2" "$3"; exit 0; fi
 
 [[ $EUID == 0 ]] || exec sudo "$0" "$@"
 [[ ! -e /etc/mini-install ]] || die "this is the installer's stick, which doesn't update"
-now=$(cat /usr/lib/mac-session/version) data=$(cat /efi/mini/data) from=${1:-}
+now=$(sed -n 's/.*mini\.version=\([^ ]*\).*/\1/p' /proc/cmdline) data=$(cat /efi/mini/data) from=${1:-}
 work=/data/update; rm -rf $work; mkdir -p $work; trap 'rm -rf $work' EXIT
 if [[ -z $from ]]; then
   curl -fsSL "$RELEASES/latest/download/mini-latest.txt" -o $work/latest || die "no update found at $RELEASES"
@@ -28,7 +28,7 @@ if [[ -z $from ]]; then
   [[ $new > $now ]] || { echo "Up to date ($now)."; exit 0; }
   echo "Downloading $new (this is $now)..."
   curl -fL "$RELEASES/latest/download/macos-pc-mini-$new.tar" -o $work/new.tar
-  echo "$sum  $work/new.tar" | sha256sum -c --quiet || die "the download is damaged; nothing was changed"
+  echo "$sum  $work/new.tar" | sha256sum -s -c || die "the download is damaged; nothing was changed"
   from=$work/new.tar
 elif [[ $from == https://* ]]; then curl -fL "$from" -o $work/new.tar; from=$work/new.tar
 fi
@@ -44,7 +44,7 @@ for old in /efi/mini/[0-9]*; do
 done
 tar -xf "$from" --no-same-owner -C /efi/mini "$new/linux" "$new/initrd" "$new/system.sqfs" "$new/SHA256SUMS" ||
   { rm -rf "/efi/mini/$new"; die "it could not be written to the boot partition; nothing was changed"; }
-(cd "/efi/mini/$new" && sync && sha256sum -c --quiet SHA256SUMS) || { rm -rf "/efi/mini/$new"; die "the update is damaged; nothing was changed"; }
+(cd "/efi/mini/$new" && sync && sha256sum -s -c SHA256SUMS) || { rm -rf "/efi/mini/$new"; die "the update is damaged; nothing was changed"; }
 # systemd-boot counts its starts by the name: +3 is three tries.
 entry "$new" "$data" >/efi/loader/entries/.new; mv /efi/loader/entries/.new "/efi/loader/entries/macos-$new+3.conf"; sync
 echo "Updated to $new. The PC uses it from its next start."
