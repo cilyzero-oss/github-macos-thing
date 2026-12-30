@@ -5,6 +5,10 @@ dev=$(for d in /sys/class/net/*/wireless; do [[ -e $d ]] && basename "${d%/wirel
 if [[ -z $dev ]]; then echo "Linux found no Wi-Fi in this PC. Use a network cable."; read -rsn1 -p "Press a key. "; exit 1; fi
 rfkill unblock wlan 2>/dev/null
 iwctl device "$dev" set-property Powered on >/dev/null 2>&1
+# The one that iwd can join networks with, where it knows several or has named it anew.
+own=$(iwd / org.freedesktop.DBus.ObjectManager GetManagedObjects |
+  jq -r '[.data[0][] | select(has("net.connman.iwd.Station")) | .["net.connman.iwd.Device"].Name.data] | sort[0] // empty')
+[[ -z $own ]] || dev=$own
 # The networks in range, the strongest first, as "KIND<tab>NAME". From iwd itself: what iwctl prints is
 # for people, with spaces and colors around the names.
 networks() {

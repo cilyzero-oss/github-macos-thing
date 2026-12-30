@@ -323,7 +323,7 @@ def fallback(disk=disk):
     vm = VM("fallback-2", disk)
     ok = vm.up(120)
     check("a version that can't start gives way to the one before", ok and "mini.version=" in (line := vm.sh("cat /proc/cmdline")[0]) and "20990202" not in line)
-    check("the tab says so", *tab(vm, "(.error | test(\"20990202.0000 did not start\")) and .restart == \"\""))
+    check("the tab says so", *tab(vm, "(.error | contains(\"20990202.0000 did not start\")) and .restart == \"\""))
     vm.off()
 
 
@@ -454,20 +454,23 @@ def again(image=shared, name="again", choice="4"):
 def wifi():
     """Joins networks that the kernel only pretends (mac80211_hwsim), with iwd as their access points."""
     vm = installer("wifi")
-    vm.sh("modprobe mac80211_hwsim radios=4")
+    # iwd makes the devices anew, so that their numbers can be others than 0 to 3.
+    known = "busctl --json=short call net.connman.iwd / org.freedesktop.DBus.ObjectManager GetManagedObjects | jq -r '.data[0][][\"net.connman.iwd.Device\"].Name.data // empty' | sort"
+    vm.sh("modprobe mac80211_hwsim radios=4"); vm.until(f"test $({known} | wc -l) = 4", 30); time.sleep(2)
+    own, *points = vm.sh(known)[0].split()
     names = ["Plain-1234", "Two  spaces 5G", "Kávé & \"Tea\""]
     for n, name in enumerate(names):
-        w = f"wlan{n + 1}"
+        w = points[n]
         # iwd takes a moment for each step, and refuses the next one until then.
         up = vm.until(f"iwctl device {w} set-property Mode ap; sleep 1; iwctl ap {w} start '{name}' 'pass word {n}'; sleep 1; iwctl ap {w} show | grep -qE 'Started +yes'", 30)
         check(f"an access point is there: {name}", up, "" if up else vm.sh(f"iwctl device list; iwctl ap {w} show; journalctl -b -u iwd -o cat --no-pager | tail -n 15; dmesg | tail -n 5")[0])
     for n, name in enumerate(names):
         listed = vm.sh("printf 'q\\n' | TERM=dumb mac-wifi", 90)[0]
         m = re.search(r"^ +(\d+)  " + re.escape(name) + r"$", listed, re.M)
-        check(f"the list has: {name}", m is not None, "" if m else listed[-300:] + vm.sh("iwctl station wlan0 show; iwctl station wlan0 get-networks; journalctl -b -u iwd -o cat --no-pager | tail -n 15")[0])
+        check(f"the list has: {name}", m is not None, "" if m else listed[-300:] + vm.sh(f"iwctl device list; iwctl station {own} show; journalctl -b -u iwd -o cat --no-pager | tail -n 15")[0])
         if m:
             text, status = vm.sh(f"printf '%s\\n' {m[1]} 'wrong password' x {m[1]} 'pass word {n}' > /tmp/keys; timeout 200 mac-wifi < /tmp/keys", 230)
-            state = vm.sh("iwctl station wlan0 show | grep -E 'State|Connected network'")[0]
+            state = vm.sh(f"iwctl station {own} show | grep -E 'State|Connected network'")[0]
             check(f"it joins it, after a wrong password: {name}", " connected" in state and name in state, state + text[-200:])
     vm.off()
 
