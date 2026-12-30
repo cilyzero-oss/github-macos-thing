@@ -27,6 +27,11 @@ pack)
   tar -cf - "${not[@]}" -T "$list" | zstd -q -T0 -3 -f -o "$2"; ls -l "$2" ;;
 unpack)
   mkdir -p "$out/dl"; tar -xf "$2" -C "$out" --use-compress-program 'zstd -T0'
+  # The build's end compiles Python's files with this one of its source, which is among the sources.
+  for tar in "$out"/output/legal-info/sources/python3-[0-9]*/Python-*.tar.xz; do
+    p=${tar%/*}; p=$out/output/build/${p##*/}; mkdir -p "$p"
+    tar -xf "$tar" -C "$p" --strip-components 1 --wildcards '*/Lib/compileall.py'; ls -l "$p/Lib/compileall.py"
+  done
   # make goes by their time, which a checkout sets to now.
   touch -d 2020-01-01 "${inputs[@]}" ;;
 *) echo "compiled.sh: key, pack FILE or unpack FILE" >&2; exit 1 ;;
