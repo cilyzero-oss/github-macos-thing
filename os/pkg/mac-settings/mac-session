@@ -10,6 +10,9 @@
 set -u
 name=${MAC_VM:-mac}
 data=${XDG_DATA_HOME:-$HOME/.local/share}/reims-ctl
+# On a PC with a boot entry (mac dualboot), an update that installed by itself (mac updates) leaves its
+# newer version of this file there, as the entry's own is root's.
+if [[ $0 == /usr/local/lib/mac-dualboot/* && -x $data/updates/mac-session ]]; then exec "$data/updates/mac-session" "$@"; fi
 log=$data/mac-start.log
 off=${XDG_RUNTIME_DIR:-/tmp}/mac-off      # the power button was pressed
 ran=${XDG_RUNTIME_DIR:-/tmp}/mac-ran      # macOS was started, and how it ended is still to be acted on

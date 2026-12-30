@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""mac-updates: the Linux half of the Mac's "PC Updates" tab in System Settings.
+
+It looks for updates of macOS on a PC, installs them where that is turned on, and tells the tab how
+that goes, over HTTP on 127.0.0.1, which the Mac's user networking has at 10.0.2.2. `mac updates`
+sets it up as a service of the user's. It updates with `reims-ctl update`, which follows the
+checkout's own remote or this repository's releases: nothing that asks can name another source.
+
+  GET  /status    what the tab shows, as JSON
+  GET  /mac       the script that adds the tab to the Mac
+  GET  /tab.tgz   the tab
+  POST /check /install /auto?on=1 /auto?on=0
+
+Part of macOS on a PC, GPL-2.0-or-later OR LGPL-3.0-or-later."""
+import hashlib, json, os, re, shutil, signal, subprocess, sys, threading, time, tomllib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PORT = int(os.environ.get("MAC_UPDATES_PORT", "8137"))
+DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "reims-ctl"
+OWN = DATA / "updates"
+LOG = OWN / "update.log"
+DUALBOOT = Path(os.environ.get("MAC_DUALBOOT_LIB", "/usr/local/lib/mac-dualboot"))
+VM = os.environ.get("MAC_VM", "mac")
+FIRST, EVERY, RETRY, FAILED = 300, 6 * 3600, 600, 24 * 3600  # seconds
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+REF = "refs/mac-updates/latest"
+
+
+def git(repo, *args, timeout=120):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"GIT_TERMINAL_PROMPT": "0"}
+    p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL, timeout=timeout, env=env)
+    if p.returncode:
+        raise RuntimeError((p.stderr.strip().splitlines() or [f"git {args[0]} failed"])[-1])
+    return p.stdout.strip()
+
+
+def write(path, text, mode=0o644):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_name(path.name + ".new")
+    new.write_text(text)
+    new.chmod(mode)
+    new.replace(path)
+
+
+class Updater:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+        self.wanted = None  # "check" or "install", asked for by the tab
+        self.phase, self.error, self.line = "idle", "", ""
+        self.checked, self.latest, self.changes = 0, "", []
+        self.failed = ("", 0.0)  # the version that didn't install, and when
+        self.reason = ""  # and why
+        self.child = None
+        self.me = self.sum_of_me()
+
+    # --- what is installed ---
+
+    def sum_of_me(self):
+        return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+    def version_file(self):
+        """A ready-made download's version, whose `mac` and this are in one tree; None for a checkout."""
+        f = HERE.parent.parent / "VERSION"
+        return f if f.is_file() and not (HERE.parent.parent / ".git").exists() else None
+
+    def record(self):
+        with open(DATA / "install.toml", "rb") as f:
+            return tomllib.load(f)
+
+    def installed(self):
+        try:
+            if f := self.version_file():
+                return f.read_text().strip()
+            return self.record().get("commit", "")[:9]
+        except (OSError, tomllib.TOMLDecodeError):
+            return ""
+
+    def auto(self):
+        return not (OWN / "auto-off").exists()
+
+    def set_auto(self, on):
+        OWN.mkdir(parents=True, exist_ok=True)
+        (OWN / "auto-off").unlink(missing_ok=True) if on else (OWN / "auto-off").touch()
+        self.wake.set()
+
+    def restart(self):
+        """What makes the Mac that runs now use what is installed: "pc", "mac", or "" for nothing."""
+        try:
+            pid = int((DATA / "vms" / VM / "qemu.pid").read_text())
+            runs = os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")
+            now = (DATA / "qemu/current").resolve()
+        except (OSError, ValueError):
+            return ""
+        if "qemu" not in Path(runs).name or Path(runs).is_relative_to(now):
+            return ""
+        session = subprocess.run(["systemctl", "is-active", "-q", "mac-session.service"], check=False)
+        return "pc" if session.returncode == 0 else "mac"
+
+    # --- the boot entry (mac dualboot) ---
+
+    def entry_sum(self, repo):
+        parts = ("os/dualboot/dualboot.sh", "os/pkg/mac-settings/70-mac.conf",
+                 "os/pkg/mac-settings/mac-performance.service")
+        return hashlib.sha256(b"".join((repo / p).read_bytes() for p in parts)).hexdigest()
+
+    def linux_step(self):
+        """Whether the boot entry's part that belongs to root is older than the checkout's."""
+        try:
+            if self.version_file() or not DUALBOOT.is_dir():
+                return False
+            return (OWN / "entry-sum").read_text().strip() != self.entry_sum(Path(self.record()["repo"]))
+        except (OSError, KeyError, tomllib.TOMLDecodeError):
+            return False
+
+    def renew_session(self):
+        """The entry's session runs as the user, so its new script needs no root: the entry's own
+        copy goes on to this one where it is there."""
+        if self.version_file() or not DUALBOOT.is_dir():
+            return
+        new = Path(self.record()["repo"]) / "os/pkg/mac-settings/mac-session"
+        if subprocess.run(["bash", "-n", str(new)], check=False).returncode == 0:
+            write(OWN / "mac-session", new.read_text(), 0o755)
+
+    # --- the work, all of it on one thread ---
+
+    def look(self):
+        if self.version_file():
+            return  # `reims-ctl update` looks by itself, and downloads only what is newer
+        r = self.record()
+        repo, commit = Path(r["repo"]), r.get("commit", "")
+        branch = git(repo, "symbolic-ref", "--short", "HEAD")
+        remote = git(repo, "config", f"branch.{branch}.remote")
+        merge = git(repo, "config", f"branch.{branch}.merge")
+        # Into a ref of its own: install-ctl.sh tells a force-push by where the remote's was.
+        git(repo, "fetch", "-q", "--no-tags", "--refmap=", remote, f"+{merge}:{REF}")
+        self.latest = git(repo, "rev-parse", "--short=9", REF)
+        done = git(repo, "rev-parse", "--short=9", commit + "^{commit}") if commit else ""
+        self.changes = []
+        if done != self.latest:
+            span = f"{done}..{REF}" if done else REF
+            self.changes = git(repo, "log", "-n", "50", "--no-merges", "--format=%s", span).splitlines()
+
+    def newer(self):
+        return bool(self.latest) and self.latest != self.installed()
+
+    def step(self, install):
+        with self.lock:
+            self.phase, self.error, self.line = "checking", "", ""
+        why = ""
+        try:
+            self.look()
+            self.checked = time.time()
+            packed = bool(self.version_file())
+            tried = self.failed[0] == (self.latest or "release") and time.time() - self.failed[1] < FAILED
+            if install or (self.auto() and (packed or self.newer()) and not tried):
+                self.phase = "installing"
+                self.install()
+        except (OSError, KeyError, RuntimeError, subprocess.SubprocessError, tomllib.TOMLDecodeError) as e:
+            why = str(e) or type(e).__name__
+        if not why and self.failed[0] and self.failed[0] == (self.latest or "release"):
+            why = self.reason  # it is still the newest, and still not installed
+        with self.lock:
+            self.phase, self.error, self.line = "idle", why, ""
+
+    def gentle(self):
+        """While a Mac runs, a build gets a third of the PC's cores, and those only when idle."""
+        try:
+            os.setpriority(os.PRIO_PROCESS, 0, 19)
+            os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+            if not (DATA / "vms" / VM / "qemu.pid").exists():
+                return
+            cores = {}
+            for c in os.sched_getaffinity(0):
+                f = Path(f"/sys/devices/system/cpu/cpu{c}/topology/thread_siblings_list")
+                cores.setdefault(f.read_text() if f.exists() else str(c), set()).add(c)
+            some = sorted(cores.values(), key=min)[-max(1, len(cores) // 3):]
+            os.sched_setaffinity(0, set().union(*some))
+        except OSError:
+            pass
+
+    def install(self):
+        ctl = shutil.which("reims-ctl")
+        if not ctl:
+            raise RuntimeError("reims-ctl is missing: run ./mac setup in Linux")
+        OWN.mkdir(parents=True, exist_ok=True)
+        env = os.environ | {"REIMS_INSTALL_SKIP_HOST_CHECKS": "1", "GIT_TERMINAL_PROMPT": "0"}
+        last = ""
+        with open(LOG, "w") as log:
+            self.child = subprocess.Popen([ctl, "update"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                          stderr=subprocess.STDOUT, text=True, errors="replace", env=env,
+                                          preexec_fn=self.gentle)
+            for line in self.child.stdout:
+                log.write(line)
+                log.flush()
+                if line := ANSI.sub("", line).strip():
+                    self.line = line[:200]
+                    if re.match(r"(error|fatal)\b", line, re.I) or not last:
+                        last = line[:300]
+            code = self.child.wait()
+            self.child = None
+        if code:
+            self.failed = (self.latest or "release", time.time())
+            self.reason = f"The update did not install: {last or 'no reason given'}"
+            raise RuntimeError(self.reason)
+        self.failed = ("", 0.0)
+        self.look()
+        self.renew_session()
+
+    def ask(self, what):
+        with self.lock:
+            if self.phase == "idle":
+                self.wanted = what
+                self.phase = "checking"  # so that the tab shows it at once
+        self.wake.set()
+
+    def run(self):
+        due = time.time() + FIRST
+        while True:
+            self.wake.wait(max(1, due - time.time()))
+            self.wake.clear()
+            wanted, self.wanted = self.wanted, None
+            if not wanted and time.time() < due:
+                if not (self.auto() and self.newer() and self.phase == "idle"):
+                    continue  # nothing to do yet: the switch was turned
+            self.step(wanted == "install")
+            due = time.time() + (RETRY if self.error and not self.failed[0] else EVERY)
+            # An update brings a new one of this too, which the service then starts.
+            if self.sum_of_me() != self.me:
+                os.kill(os.getpid(), signal.SIGTERM)
+
+    def status(self):
+        with self.lock:
+            return {
+                "phase": self.phase, "installed": self.installed(), "latest": self.latest,
+                "newer": self.newer(), "changes": self.changes, "checked": int(self.checked),
+                "auto": self.auto(), "error": self.error, "line": self.line,
+                "restart": self.restart(), "linux_step": self.phase == "idle" and self.linux_step(), "tab": tab_version(),
+            }
+
+
+def tab_version():
+    try:
+        return (HERE / "tab-version").read_text().strip()
+    except OSError:
+        return ""
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version, sys_version = "mac-updates", ""
+    timeout = 20
+
+    def answer(self, code, body, kind="application/json"):
+        body = body if isinstance(body, bytes) else body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def ours(self):
+        # A web page that points a name of its own here has that name as the Host.
+        return self.headers.get("Host", "") in {f"{h}:{PORT}" for h in ("10.0.2.2", "127.0.0.1", "localhost")}
+
+    def do_GET(self):
+        if not self.ours():
+            return self.answer(403, "{}")
+        if self.path == "/status":
+            return self.answer(200, json.dumps(self.server.updater.status()))
+        files = {"/mac": ("add-tab.sh", "text/plain"), "/tab.tgz": ("tab.tgz", "application/gzip")}
+        if self.path in files:
+            name, kind = files[self.path]
+            return self.answer(200, (HERE / name).read_bytes(), kind)
+        self.answer(404, "{}")
+
+    def do_POST(self):
+        # The header is one that a web page can't send to another site without being let, which this never does.
+        if not self.ours() or self.headers.get("X-Mac-Updates") != "1":
+            return self.answer(403, "{}")
+        u = self.server.updater
+        if self.path in ("/check", "/install"):
+            u.ask(self.path[1:])
+        elif self.path in ("/auto?on=1", "/auto?on=0"):
+            u.set_auto(self.path.endswith("1"))
+        else:
+            return self.answer(404, "{}")
+        self.answer(200, json.dumps(u.status()))
+
+    def log_message(self, *_):
+        pass
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    server.daemon_threads = True
+    server.updater = Updater()
+    threading.Thread(target=server.updater.run, daemon=True).start()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    print(f"mac-updates: on 127.0.0.1:{PORT}, updates {'install by themselves' if server.updater.auto() else 'wait for you'}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

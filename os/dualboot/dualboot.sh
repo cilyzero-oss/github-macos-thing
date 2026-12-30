@@ -149,6 +149,8 @@ X
   fi
 }
 
+# What `mac updates` keeps of the entry: a newer session script, and the sum of root's part as installed.
+UPDATES=${XDG_DATA_HOME:-$HOME/.local/share}/reims-ctl/updates
 case ${1:-} in
   --root-install) shift
     # In a process of its own, so that any step that fails ends it.
@@ -164,7 +166,7 @@ esac
 yes=0 remove=0
 for a in "$@"; do case $a in --yes) yes=1 ;; --remove) remove=1 ;; *) die "unknown option $a" ;; esac; done
 if ((remove)); then
-  sudo bash "$HERE/dualboot.sh" --root-remove; echo "The macOS entry is gone. sway, foot, jq and Xwayland stay installed; your Mac is untouched."; exit 0
+  sudo bash "$HERE/dualboot.sh" --root-remove; rm -f "$UPDATES/mac-session" "$UPDATES/entry-sum"; echo "The macOS entry is gone. sway, foot, jq and Xwayland stay installed; your Mac is untouched."; exit 0
 fi
 
 # kscreen-doctor's list as sway's settings: the Mac goes on the main screen, workspace 1.
@@ -195,4 +197,6 @@ echo "a terminal with your files from there."
 echo "It installs sway, foot, jq and Xwayland if they are missing. Undo it with:  mac dualboot --remove"
 if ((!yes)); then read -rp "Continue? [y/N] " a; [[ $a == [yY]* ]] || exit 1; fi
 sudo bash "$HERE/dualboot.sh" --root-install "$USER" "$HOME" "$REPO" "$extras" "$layout"
+rm -f "$UPDATES/mac-session"; mkdir -p "$UPDATES"
+cat "$HERE/dualboot.sh" "$REPO/os/pkg/mac-settings/"{70-mac.conf,mac-performance.service} | sha256sum | cut -d' ' -f1 > "$UPDATES/entry-sum"
 echo; echo "Done. Restart the PC and choose macOS in the menu."

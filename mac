@@ -23,6 +23,7 @@ Apple Silicon macOS on an ordinary Linux PC
   ./mac status                list your Macs, and check the install
   ./mac dualboot [--remove]   add macOS to the menu the PC starts with: straight into the Mac, no desktop
   ./mac update                take the newest fixes (rebuilds, or downloads the newest release)
+  ./mac updates [--remove]    let updates install by themselves, with a tab for them in the Mac's System Settings
 
 In the Mac's window, Ctrl+Alt+M locks the mouse for a game that doesn't lock it, and lets it go again.
 The Mac is called "mac". Set MAC_VM to use another name.
@@ -106,6 +107,7 @@ if [[ -f /opt/reims-vgpu/packaged.toml && $HERE == /usr/bin ]]; then
     setup) echo "This is part of the system, so there is nothing to set up. Next:  mac new"; exit 0 ;;
     update) exec reims-ctl update ;;
     dualboot) echo "This PC starts straight into macOS already."; exit 0 ;;
+    updates) echo "The tab for updates isn't on a PC set up from the USB installer yet. Update it with:  mac update"; exit 0 ;;
   esac
 fi
 
@@ -144,6 +146,7 @@ case ${1:-help} in
     need; if [[ ${2:-} != --remove ]] && ! installed; then echo "Install the Mac first:  ./mac new" >&2; exit 1; fi
     [[ -f $HERE/os/dualboot/dualboot.sh ]] || { echo "This copy has no dual boot in it; the source from GitHub has." >&2; exit 1; }
     exec bash "$HERE/os/dualboot/dualboot.sh" "${@:2}" ;;
+  updates) need; exec bash "$HERE/os/updates/updates.sh" "${@:2}" ;;
   status) need; reims-ctl list; echo; reims-ctl doctor ;;
   update)
     [[ ! $packed ]] || exec reims-ctl update
