@@ -1,4 +1,4 @@
-# The mini Linux (mini/): compiled whole, from source, then installed and started in a virtual machine.
+# The mini Linux (mini/): compiled whole, from source, then installed and started in virtual machines.
 # A build of the branch mini-linux that passes goes on the release "mini" (mini/publish.sh).
 name: Mini Linux
 
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build and start
+    name: Build
     runs-on: ubuntu-26.04
     timeout-minutes: 350
     permissions:
@@ -29,37 +29,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # A commit that changes only the check can name a run whose files to check, in a line of its
-      # message: "Check-run: ID". That takes minutes, where compiling takes an hour.
-      - name: What to check
-        id: what
+      # What was compiled from the same settings, by a run of any branch. Without it compiling takes an hour.
+      - name: What is compiled already
+        id: compiled
         env:
-          MESSAGE: ${{ github.event.head_commit.message }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "run=$(sed -nE 's/^Check-run: ([0-9]+)$/\1/p' <<<"$MESSAGE" | head -n 1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ steps.what.outputs.run }}
-        with:
-          name: mini
-          path: /home/runner/mini-build/output/images
-          run-id: ${{ steps.what.outputs.run }}
-          github-token: ${{ github.token }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ steps.what.outputs.run }}
-        with:
-          name: sources
-          path: /home/runner/sources
-          run-id: ${{ steps.what.outputs.run }}
-          github-token: ${{ github.token }}
+          key=$(mini/compiled.sh key)
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=compiled-$key&per_page=100" --jq \
+            '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)][0].workflow_run.id // empty')
+          echo "$key: ${run:-not yet}"
+          echo "key=$key" >> "$GITHUB_OUTPUT"; echo "run=$run" >> "$GITHUB_OUTPUT"
       - name: Tools, and room on the disk
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL &
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends build-essential bc bison cpio file flex libelf-dev \
-            libssl-dev mtools ovmf perl python3 qemu-system-x86 rsync unzip wget zstd
+            libssl-dev perl python3 rsync unzip wget zstd
           wait; df -h .
-      # What was compiled and downloaded before. Saved also where a later step fails.
-      - if: ${{ !steps.what.outputs.run }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ steps.compiled.outputs.run }}
+        with:
+          name: compiled-${{ steps.compiled.outputs.key }}
+          path: /home/runner/compiled
+          run-id: ${{ steps.compiled.outputs.run }}
+          github-token: ${{ github.token }}
+      - if: ${{ steps.compiled.outputs.run }}
+        run: mini/compiled.sh unpack /home/runner/compiled/compiled.tar.zst && rm -r /home/runner/compiled
+      # Else the compiler's cache and the downloads of an earlier build. Saved also where a later step fails.
+      - if: ${{ !steps.compiled.outputs.run }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -69,19 +67,30 @@ jobs:
           restore-keys: mini-1-
       - name: Compile
         id: compile
-        if: ${{ !steps.what.outputs.run }}
+        env:
+          REUSED: ${{ steps.compiled.outputs.run }}
         run: |
           set -o pipefail
-          mini/build.sh all legal-info 2>&1 | tee /tmp/build.log | grep --line-buffered '>>>' || { tail -n 150 /tmp/build.log; exit 1; }
+          mini/build.sh all $([ -n "$REUSED" ] || echo legal-info) 2>&1 | tee /tmp/build.log | grep --line-buffered '>>>' || { tail -n 150 /tmp/build.log; exit 1; }
           ls -l /home/runner/mini-build/output/images
           mini/publish.sh sources /home/runner/mini-build/output /home/runner/sources; df -h .
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ !cancelled() && !steps.what.outputs.run }}
+        if: ${{ !cancelled() && !steps.compiled.outputs.run }}
         with:
           path: |
             /home/runner/mini-build/ccache
             /home/runner/mini-build/dl
           key: mini-1-${{ github.run_id }}-${{ github.run_attempt }}
+      - if: ${{ !steps.compiled.outputs.run }}
+        run: mkdir /home/runner/compiled && mini/compiled.sh pack /home/runner/compiled/compiled.tar.zst
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !steps.compiled.outputs.run }}
+        with:
+          name: compiled-${{ steps.compiled.outputs.key }}
+          path: /home/runner/compiled/compiled.tar.zst
+          if-no-files-found: error
+          retention-days: 60
+          compression-level: 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mini
@@ -99,15 +108,41 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-      - name: Install it and start it
-        timeout-minutes: 40
-        run: |
+
+  # The steps of a line need each other, and the lines don't.
+  check:
+    name: Check ${{ matrix.steps }}
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        steps:
+          - install start keep update fallback
+          - folder folder_start
+          - beside menu again
+          - wifi kinds
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mini
+          path: /home/runner/images
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends mtools ovmf python3 qemu-system-x86
           sudo chmod 666 /dev/kvm
-          mini/check.py /home/runner/mini-build/output/images out
+      - name: Install it and start it
+        env:
+          STEPS: ${{ matrix.steps }}
+        run: mini/check.py /home/runner/images out $STEPS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: check
+          name: check-${{ strategy.job-index }}
           path: |
             out/*.png
             out/*.serial
@@ -117,8 +152,8 @@ jobs:
 
   publish:
     name: Publish
-    needs: build
-    if: ${{ needs.build.result == 'success' && github.ref == 'refs/heads/mini-linux' }}
+    needs: [build, check]
+    if: ${{ github.ref == 'refs/heads/mini-linux' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
