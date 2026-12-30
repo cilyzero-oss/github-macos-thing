@@ -37,6 +37,9 @@ printf 'NAME="macOS on a PC"\nPRETTY_NAME="macOS on a PC (mini) %s"\nID=macos-pc
   "$MINI_VERSION" "$MINI_VERSION" > "$target/usr/lib/os-release"
 rm -f "$target/etc/os-release"; ln -s ../usr/lib/os-release "$target/etc/os-release"
 
+# It would use the other systems' partitions on this disk: their swap, where one may sleep, and /home.
+rm -f "$target/usr/lib/systemd/system-generators/systemd-gpt-auto-generator"
+
 # Where the first stage mounts things, and what it keeps (initrd/init).
 mkdir -p "$target"/{efi,data,home} "$target"/var/lib/{iwd,bluetooth,mac,systemd/timesync}
 # Buildroot links parts of /var to memory; the journal is kept.

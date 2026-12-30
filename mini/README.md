@@ -24,8 +24,20 @@ the update. GitHub builds the same in the [Mini Linux](../.github/workflows/mini
 
 ## Use it
 
-Write the image to a stick, turn Secure Boot off and SVM on, and start the PC from the stick. It asks
-which disk to use and **deletes everything on that disk**, after asking again.
+Write the image to a stick, turn Secure Boot off and SVM on, and start the PC from the stick. It asks how:
+
+1. **Next to the system that is there.** It takes unused space, or makes an ext4, btrfs or Windows (NTFS)
+   partition smaller, 100 GB at least. That one keeps its files, but have a copy of what you can't lose.
+   Each start then has a menu for 5 seconds, with macOS and the other systems. It can't make encrypted,
+   LVM or RAID partitions smaller, nor any on a disk with the old MBR table, and it refuses where the other
+   system sleeps on the disk (hibernation, Windows' fast start).
+2. **On a whole disk.** Everything on that disk is deleted.
+3. **Again**, where macOS is already: only that macOS is deleted.
+
+It writes nothing before you have seen what will change and typed a confirmation. To remove macOS later,
+delete the partitions `macos-boot` and `macos-data`; the partition table as it was is in
+`/data/state/partitions-before.txt`.
+
 
 - `sudo mac-update` in its terminal gets a newer version (`mac-update FILE` takes one from a file). The
   old one stays; if the new one fails to start three times, the PC goes back to it.
@@ -39,5 +51,6 @@ which disk to use and **deletes everything on that disk**, after asking again.
 | `configs/macos_pc_defconfig` | the list of what is compiled |
 | `linux.config` | the kernel's options, on top of its defaults |
 | `initrd/init` | the first stage: finds the partitions and puts the system together |
+| `chain.c` | starts another system from the menu |
 | `overlay/` | the files added as they are: the session, the installer, the updater, Wi-Fi |
 | `post-build.sh`, `post-image.sh` | add this repository's programs, and pack the files |

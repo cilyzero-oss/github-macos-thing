@@ -1,9 +1,10 @@
 #!/bin/bash
-# The stick's installer: puts this system on one disk, which it erases, after it has named the disk
-# and what is on it and the person has typed the disk's name. It writes to no other disk; in the
-# PC's firmware it adds one boot entry, and puts it first.
+# The stick's installer: puts this system beside the ones a PC has, in free space or in space it takes
+# from a partition, or on a whole disk, which it erases. It writes nothing before the person has seen
+# what will change and typed a confirmation. In the PC's firmware it adds one boot entry, and puts
+# it first; the menu behind it starts the other systems too.
 set -u
-DISK_MIN=${DISK_MIN_GB:-100} SRC=/efi/mini ESP_MIB=3072
+MIN=${MIN_GB:-100} SRC=/efi/mini ESP_MIB=3072 GB=1000000000 MIB=1048576
 bold() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 quit() {
   echo; read -rsn1 -p "Enter: begin again   t: command line   o: turn the PC off " a || a=o; echo
@@ -14,7 +15,7 @@ no() { bold "$*"; quit; }
 [[ -e /etc/mini-install && -f $SRC/installer ]] || { echo "mac-install: this isn't the installer's stick" >&2; exit 1; }
 
 clear; bold "macOS on a PC: setup"
-echo "This gives one whole disk of this PC to macOS, with a small Linux underneath."
+echo "This puts macOS on this PC, with a small Linux underneath."
 
 # --- Can this PC run it? Asked before anything is erased.
 bad=()
@@ -30,22 +31,166 @@ if ((${#bad[@]})); then
   read -rp "Type  anyway  to go on, or press Enter to stop: " a; [[ $a == anyway ]] || quit
 fi
 
-# --- The disk. The stick's own is not offered.
+# --- What this PC has. The stick's own disk is in no list.
 stick=$(lsblk -no PKNAME "$(findmnt -no SOURCE /efi)" | head -n 1)
 [[ -n $stick ]] || no "The installer can't tell which disk is its own stick, so it stops here."
-mapfile -t disks < <(lsblk -dbnro NAME,TYPE,RO,SIZE | awk -v own="$stick" -v min="$DISK_MIN" \
-  '$2 == "disk" && $3 == 0 && $1 != own && $1 !~ /^(loop|zram|ram|sr|fd)/ && $4 >= min * 1e9 { print $1 }')
-((${#disks[@]})) || no "This PC has no other disk of $DISK_MIN GB or more."
-bold "Its disks:"
+get() { lsblk -dnbo "$1" "$2" 2>/dev/null | sed 's/^ *//; s/ *$//'; }
+gb() { echo $(($1 / GB)); }
+in_use() { [[ -n $(lsblk -nro MOUNTPOINTS "$1" | tr -d '[:space:]') ]]; }
+parts() { lsblk -nrpo NAME,TYPE "$1" | awk '$2 == "part" { print $1 }'; }
+mapfile -t disks < <(lsblk -dbnrpo NAME,TYPE,RO,SIZE | awk -v own="/dev/$stick" \
+  '$2 == "disk" && $3 == 0 && $1 != own && $1 !~ /^\/dev\/(loop|zram|ram|sr|fd)/ && $4 > 0 { print $1 }')
+name() { local m; m=$(get MODEL "$1"); echo "${1#/dev/} ($(gb "$(get SIZE "$1")") GB${m:+, $m})"; }
+show() { # DISK, and what is on it
+  local p t l; printf '  \033[1m%s\033[0m\n' "$(name "$1")"
+  for p in $(parts "$1"); do
+    t=$(get FSTYPE "$p") l=$(get LABEL "$p")
+    printf '      %-12s %6s GB  %s %s\n' "${p#/dev/}" "$(gb "$(get SIZE "$p")")" "${t:-unknown}" "$l"
+  done
+  [[ -n $(parts "$1") ]] || echo "      is empty"
+}
+other=/run/mac-install/other; mkdir -p $other
+mountpoint -q /sys/firmware/efi/efivars || mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null
+
+# The other systems' boot loaders: "PARTUUID|PATH|NAME" for each.
+loaders() {
+  local d p u n t f l
+  for d in "${disks[@]}"; do for p in $(parts "$d"); do
+    [[ $(get PARTTYPE "$p") == c12a7328-f81f-11d2-ba4b-00a0c93ec93b ]] && mount -t vfat -o ro "$p" $other 2>/dev/null || continue
+    if [[ ! -e $other/mini/data ]]; then
+      u=$(get PARTUUID "$p") n=0
+      [[ ! -f $other/EFI/Microsoft/Boot/bootmgfw.efi ]] || { echo "$u|\\EFI\\Microsoft\\Boot\\bootmgfw.efi|Windows"; n=1; }
+      if [[ -f $other/EFI/systemd/systemd-bootx64.efi ]]; then
+        t=$(cat $other/loader/entries/*.conf 2>/dev/null | tr -d '\r|' | sed -nE 's/^title[[:space:]]+//p' | head -n 1)
+        # A kernel that is one file with its first stage has the system's name in it.
+        [[ $t ]] || t=$(grep -ahoE '^PRETTY_NAME="?[[:alnum:] ._()/-]+' $other/EFI/Linux/*.efi 2>/dev/null | head -n 1 | sed 's/^PRETTY_NAME="*//')
+        echo "$u|\\EFI\\systemd\\systemd-bootx64.efi|${t:-Linux}"; n=1
+      fi
+      for f in $other/EFI/*/; do
+        f=${f%/}; t=${f##*/}; [[ ${t^^} != BOOT && $t != *' '* ]] || continue
+        for l in shimx64.efi grubx64.efi refind_x64.efi limine_x64.efi limine.efi; do
+          if [[ -f $f/$l ]]; then echo "$u|\\EFI\\$t\\$l|${t^}"; n=1; break; fi
+        done
+      done
+      [[ $n == 1 || ! -f $other/EFI/BOOT/BOOTX64.EFI ]] || echo "$u|\\EFI\\BOOT\\BOOTX64.EFI|The other system"
+    fi
+    umount $other
+  done; done
+}
+
+# Sets spare to the bytes a partition's file system can give; or why, where it can't give any.
+spare() {
+  local p=$1 size min i keep; size=$(get SIZE "$p") spare=0 why=
+  case $(get FSTYPE "$p") in
+    ext4)
+      i=$(tune2fs -l "$p" 2>/dev/null) || { why="it can't be read"; return 1; }
+      ! grep -q needs_recovery <<<"$i" || { why="its system wasn't shut down properly: start it, and turn it off"; return 1; }
+      min=$(resize2fs -P "$p" 2>/dev/null | sed -n 's/.*: *\([0-9]*\)$/\1/p'); [[ $min ]] || { why="its size can't be read"; return 1; }
+      min=$((min * $(sed -n 's/^Block size: *//p' <<<"$i"))) ;;
+    btrfs)
+      i=$(btrfs inspect-internal dump-super "$p" 2>/dev/null) || { why="it can't be read"; return 1; }
+      [[ $(awk '$1 == "num_devices" { print $2 }' <<<"$i") == 1 ]] || { why="it spans several disks"; return 1; }
+      [[ $(awk '$1 == "log_root" { print $2 }' <<<"$i") == 0 ]] || { why="its system wasn't shut down properly: start it, and turn it off"; return 1; }
+      min=$(awk '$1 == "bytes_used" { print $2 }' <<<"$i"); min=$((min + min / 8 + 4 * GB)) ;;
+    ntfs)
+      # A Windows that sleeps, as it does after "Shut down" with its fast start, has its memory in this file.
+      i=$(ntfscat "$p" hiberfil.sys 2>/dev/null | head -c 4 | tr -d '\0')
+      [[ ${i,,} != hibr ]] || { why="Windows is asleep: start it, and hold Shift while you choose Shut down"; return 1; }
+      i=$(ntfsresize --info --no-progress-bar "$p" 2>&1) || { why="Windows wasn't shut down fully: start it, and hold Shift while you choose Shut down"; return 1; }
+      min=$(sed -n 's/^You might resize at \([0-9]*\) bytes.*/\1/p' <<<"$i"); [[ $min ]] || { why="it is full"; return 1; } ;;
+    crypto_LUKS | BitLocker) why="it is encrypted"; return 1 ;;
+    LVM2_member | linux_raid_member) why="it is part of an LVM or RAID set"; return 1 ;;
+    *) why="this kind can't be made smaller"; return 1 ;;
+  esac
+  # The other system keeps a tenth of it free, and 10 GB at least.
+  keep=$((size / 10)); ((keep > 10 * GB)) || keep=$((10 * GB))
+  spare=$((size - min - keep)); ((spare > 0)) || spare=0
+}
+# A Linux that sleeps on the disk (hibernation) would wake to a file system that has changed under it.
+sleeps() { lsblk -nro FSTYPE | grep -qx swsuspend || compgen -G '/sys/firmware/efi/efivars/HibernateLocation-*' >/dev/null; }
+
+# The places beside another system: "free|DISK|START|BYTES", with START in sectors, or
+# "take|DISK|PARTITION|BYTES"; and why the others are none.
+places=() cannot=()
+beside() {
+  local d p s n ss
+  for d in "${disks[@]}"; do
+    [[ -n $(parts "$d") ]] || continue
+    if [[ $(get PTTYPE "$d") != gpt ]]; then cannot+=("$(name "$d"): its partition table is of the old kind (MBR)"); continue; fi
+    if in_use "$d"; then cannot+=("$(name "$d"): it is in use"); continue; fi
+    ss=$(get LOG-SEC "$d")
+    while read -r s n; do
+      # From one whole MiB to another.
+      n=$(((s + n) * ss / MIB)); s=$(((s * ss + MIB - 1) / MIB)); n=$(((n - s) * MIB))
+      ((n < MIN * GB)) || places+=("free|$d|$((s * MIB / ss))|$n")
+    done < <(sfdisk -q -F -o Start,Sectors "$d" 2>/dev/null | awk '$1 ~ /^[0-9]+$/')
+    for p in $(parts "$d"); do
+      (($(get SIZE "$p") >= MIN * GB)) && [[ $(get PARTLABEL "$p") != macos-* ]] || continue
+      if sleeps; then why="a Linux on this PC is asleep (hibernated): start it, and turn it off"
+      elif spare "$p"; then
+        ((spare < MIN * GB)) || { places+=("take|$d|$p|$spare"); continue; }
+        why="it can only give $(gb $spare) GB, and macOS needs $MIN"
+      fi
+      cannot+=("${p#/dev/} ($(gb "$(get SIZE "$p")") GB, $(get FSTYPE "$p")): $why")
+    done
+  done
+}
+pick() { # what it asks, then the choices: sets picked to a choice's index
+  local n c i=0; echo
+  for c in "${@:2}"; do i=$((i + 1)); printf '  %-3s %s\n' $i "$c"; done
+  echo; read -rp "$1? Its number, or Enter to stop: " n
+  [[ $n ]] || quit
+  [[ $n =~ ^[0-9]{1,2}$ ]] && ((10#$n >= 1 && 10#$n <= i)) || no "There is no choice \"$n\". Nothing was changed."
+  picked=$((10#$n - 1))
+}
+
+# The disks that have this system already, and those that are large enough for it.
+again=() whole=()
 for d in "${disks[@]}"; do
-  echo; printf '  \033[1m%s\033[0m   %s   %s\n' "$d" "$(lsblk -dno SIZE "/dev/$d" | tr -d ' ')" "$(lsblk -dno MODEL "/dev/$d")"
-  parts=$(lsblk -nro NAME,SIZE,FSTYPE,LABEL "/dev/$d" | sed 1d)
-  if [[ $parts ]]; then sed 's/\\x20/ /g; s/^/        has  /' <<<"$parts"; else echo "        is empty"; fi
+  [[ $(lsblk -nro PARTLABEL "$d" | grep -cxE 'macos-(boot|data)') != 2 ]] || again+=("$d")
+  (($(get SIZE "$d") < MIN * GB)) || whole+=("$d")
 done
-echo; read -rp "Which disk should macOS get? Its name, or Enter to stop: " disk
-[[ $disk ]] || quit
-[[ " ${disks[*]} " == *" $disk "* ]] || no "There is no disk \"$disk\" in that list. Nothing was changed."
-[[ -z $(lsblk -nro MOUNTPOINTS "/dev/$disk" | tr -d '[:space:]') ]] || no "That disk is in use. Nothing was changed."
+((${#whole[@]})) || no "This PC has no other disk of $MIN GB or more."
+bold "This PC's disks:"; for d in "${disks[@]}"; do show "$d"; done
+bold "How should macOS be installed?"
+hows=("Next to what is on this PC. The other systems and their files stay, and you choose at each start."
+  "On a whole disk. EVERYTHING on that disk is deleted.")
+((! ${#again[@]})) || hows+=("Again, where macOS is now. That macOS and its files are deleted, and nothing else.")
+pick "Which one" "${hows[@]}"; how=$((picked + 1))
+from='' start='' new=''
+case $how in
+  1)
+    echo; echo "Looking for room..."; beside
+    if ((! ${#places[@]})); then
+      bold "There is no room for macOS next to the other systems. It needs $MIN GB."
+      ((! ${#cannot[@]})) || printf '  - %s\n' "${cannot[@]}"
+      echo; echo "Nothing was changed. Make some room on the PC, or give macOS a whole disk."; quit
+    fi
+    texts=()
+    for c in "${places[@]}"; do
+      IFS='|' read -r kind d at n <<<"$c"
+      if [[ $kind == free ]]; then texts+=("The unused $(gb "$n") GB on $(name "$d")")
+      else
+        l=$(get LABEL "$at")
+        texts+=("Make ${at#/dev/} smaller ($(get FSTYPE "$at")${l:+ \"$l\"}, $(gb "$(get SIZE "$at")") GB). It can give up to $(gb "$n") GB.")
+      fi
+    done
+    bold "Where macOS can go:"
+    pick "Which one" "${texts[@]}"
+    IFS='|' read -r kind disk at n <<<"${places[$picked]}"
+    most=$(gb "$n") best=$most; [[ $kind == free ]] || { best=$((most * 2 / 3)); ((best <= 250)) || best=250; ((best >= MIN)) || best=$MIN; }
+    read -rp "How many GB for macOS, from $MIN to $most? [$best]: " size; size=${size:-$best}
+    [[ $size =~ ^[0-9]{1,6}$ ]] && ((10#$size >= MIN && 10#$size <= most)) || no "\"$size\" isn't from $MIN to $most. Nothing was changed."
+    new=$((10#$size * GB / MIB * MIB))
+    if [[ $kind == take ]]; then from=$at; else start=$at; fi ;;
+  2)
+    texts=(); for d in "${whole[@]}"; do texts+=("$(name "$d")"); done
+    pick "Which disk should macOS get" "${texts[@]}"; disk=${whole[$picked]} ;;
+  3)
+    texts=(); for d in "${again[@]}"; do texts+=("$(name "$d")"); done
+    pick "On which disk" "${texts[@]}"; disk=${again[$picked]} ;;
+esac
+! in_use "$disk" || no "That disk is in use. Nothing was changed."
 
 keys=
 until [[ $keys =~ ^[a-z]{2,3}$ ]] && [[ -f /usr/share/X11/xkb/symbols/$keys ]]; do
@@ -53,51 +198,141 @@ until [[ $keys =~ ^[a-z]{2,3}$ ]] && [[ -f /usr/share/X11/xkb/symbols/$keys ]]; 
   read -rp "Your keyboard's layout, for Wi-Fi passwords (us, hu, de, gb...) [us]: " keys; keys=${keys:-us}
 done
 
-bold "EVERYTHING on $disk ($(lsblk -dno SIZE "/dev/$disk" | tr -d ' ') $(lsblk -dno MODEL "/dev/$disk")) will be deleted."
-echo "Other systems on that disk, and their files, can't be brought back. Other disks stay as they are."
-read -rp "To delete it all, type the disk's name again ($disk): " again
-[[ $again == "$disk" ]] || no "Nothing was changed."
+if [[ $how == 1 ]]; then
+  bold "What will change on $(name "$disk"):"
+  if [[ $from ]]; then
+    echo "  - ${from#/dev/} gets smaller, from $(gb "$(get SIZE "$from")") to $(gb $(($(get SIZE "$from") - new))) GB. Its files stay."
+    [[ $(get FSTYPE "$from") != ntfs ]] || echo "    Windows checks that disk by itself the next time it starts."
+  fi
+  echo "  - macOS gets $size GB, in two new partitions."
+  echo "  - The PC then starts with a menu: macOS after 5 seconds, or the system you choose."
+  if [[ $from ]]; then
+    echo; echo "Have a copy of the files you can't lose. A power cut while a partition gets smaller can"
+    echo "damage it, so keep a laptop plugged in."
+  fi
+  word=yes; echo; read -rp "Type  yes  to do this, or press Enter to stop: " sure
+else
+  word=${disk#/dev/}
+  if [[ $how == 2 ]]; then
+    bold "EVERYTHING on $(name "$disk") will be deleted."
+    echo "Other systems on that disk, and their files, can't be brought back. Other disks stay as they are."
+  else
+    bold "The macOS on $(name "$disk") will be deleted, with all its files. The rest of that disk stays."
+  fi
+  read -rp "To delete it, type the disk's name ($word): " sure
+fi
+[[ $sure == "$word" ]] || no "Nothing was changed."
 
 # --- From here on it writes, and Ctrl+C doesn't end it halfway.
 trap '' INT QUIT TSTP
 step() { bold "$1"; shift; "$@" >>/tmp/install.log 2>&1 || { tail -n 15 /tmp/install.log; no "That step failed, so macOS is not set up. What it said is above."; }; }
-part() { local p; for p in "/dev/$disk$1" "/dev/${disk}p$1"; do [[ -b $p ]] && echo "$p"; done | head -n 1; }
-partitions() {
-  wipefs -a "/dev/$disk" &&
-  sfdisk --wipe always --wipe-partitions always "/dev/$disk" <<<"label: gpt
-size=${ESP_MIB}MiB, type=U, name=macos-boot
-type=L, name=macos-data" && udevadm settle && [[ -n $(part 1) && -n $(part 2) ]]
+boot='' data=''
+uuids() { read -r b </proc/sys/kernel/random/uuid; read -r d </proc/sys/kernel/random/uuid; }
+made() { udevadm settle; boot=/dev/disk/by-partuuid/$b data=/dev/disk/by-partuuid/$d; [[ -b $boot && -b $data ]]; }
+# Writes the disk's table from its input, and has the kernel take it: what looks at a new or changed
+# partition by itself (udev) can keep the disk busy for a moment.
+table() {
+  local n; udevadm settle; sfdisk --no-reread --no-tell-kernel "$@" "$disk" || return 1
+  for n in {1..40}; do udevadm settle; blockdev --rereadpt "$disk" && return 0; sleep 0.5; done
+  return 1
 }
-formats() { mkfs.fat -F 32 -n MACBOOT "$(part 1)" && mkfs.ext4 -F -q -m 1 -L mac-data -O ^metadata_csum_seed "$(part 2)"; }
+whole_disk() {
+  local b d; uuids
+  wipefs -a "$disk" && table --wipe always --wipe-partitions always <<<"label: gpt
+size=${ESP_MIB}MiB, type=U, uuid=$b, name=macos-boot
+type=L, uuid=$d, name=macos-data" && made
+}
+# What from keeps, in bytes: whole MiBs.
+kept() { echo $((($(get SIZE "$from") - new) / MIB * MIB)); }
+# The file system first and then its partition, so that it is never larger than the partition.
+shrink() {
+  local fs id ok; fs=$(($(kept) - 16 * MIB))
+  case $(get FSTYPE "$from") in
+    ext4)
+      e2fsck -f -p "$from"; (($? < 2)) || return 1
+      resize2fs "$from" $((fs / 1024))K && e2fsck -f -n "$from" ;;
+    btrfs)
+      id=$(btrfs inspect-internal dump-super "$from" | awk '$1 == "dev_item.devid" { print $2 }')
+      mount -t btrfs "$from" $other || return 1
+      btrfs filesystem resize "$id:$fs" $other; ok=$?
+      umount $other && return $ok ;;
+    ntfs)
+      ntfsresize --no-action --no-progress-bar --size $fs "$from" </dev/null &&
+        ntfsresize --force --no-progress-bar --size $fs "$from" </dev/null ;;
+    *) return 1 ;;
+  esac
+}
+# The table is written once, with every other partition as it was, down to its UUID and name.
+two_partitions() {
+  local b d ss at end t=/run/mac-install/table; ss=$(get LOG-SEC "$disk"); uuids
+  sfdisk -d "$disk" >$t.before && cp $t.before $t || return 1
+  if [[ $from ]]; then
+    at=$(awk -v p="$from" '$1 == p { sub(/.*start= */, ""); sub(/,.*/, ""); print }' $t); [[ $at =~ ^[0-9]+$ ]] || return 1
+    awk -v p="$from" -v n=$(($(kept) / ss)) '$1 == p { sub(/size= *[0-9]+/, "size=" n) } { print }' $t.before >$t
+    end=$(((at * ss + $(get SIZE "$from")) / MIB))
+    start=$(((at * ss + $(kept) + MIB - 1) / MIB)); new=$(((end - start) * MIB)) start=$((start * MIB / ss))
+  fi
+  printf 'start=%s, size=%s, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, uuid=%s, name="macos-boot"\n' \
+    $start $((ESP_MIB * MIB / ss)) $b >>$t
+  printf 'start=%s, size=%s, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, uuid=%s, name="macos-data"\n' \
+    $((start + ESP_MIB * MIB / ss)) $(((new - ESP_MIB * MIB) / ss)) $d >>$t
+  cat $t; sfdisk --no-act "$disk" <$t && table --wipe never --wipe-partitions never <$t && made
+}
+same_partitions() {
+  local p
+  for p in $(parts "$disk"); do
+    case $(get PARTLABEL "$p") in macos-boot) boot=$p ;; macos-data) data=$p ;; esac
+  done
+  [[ $boot && $data ]]
+}
+formats() { wipefs -a "$boot" "$data" && mkfs.fat -F 32 -n MACBOOT "$boot" && mkfs.ext4 -F -q -m 1 -L mac-data -O ^metadata_csum_seed "$data"; }
+others=() locked=
 copy() {
-  local version uuid at=/run/mac-install
-  version=$(cat $SRC/installer); uuid=$(blkid -s UUID -o value "$(part 2)")
+  local version uuid u p t i=0 at=/run/mac-install
+  version=$(cat $SRC/installer); uuid=$(blkid -s UUID -o value "$data")
   [[ $version && $uuid ]] || return 1
-  mkdir -p $at/{efi,data} && mount "$(part 1)" $at/efi && mount "$(part 2)" $at/data || return 1
+  mkdir -p $at/{efi,data} && mount "$boot" $at/efi && mount "$data" $at/data || return 1
   mkdir -p "$at/efi/mini/$version" $at/efi/loader/entries $at/efi/EFI/BOOT $at/data/state/mac || return 1
   cp $SRC/"$version"/* "$at/efi/mini/$version/" || return 1
   (cd "$at/efi/mini/$version" && sha256sum -c SHA256SUMS) || return 1
-  cp /efi/EFI/BOOT/BOOTX64.EFI $at/efi/EFI/BOOT/ || return 1
+  cp /efi/EFI/BOOT/BOOTX64.EFI $at/efi/EFI/BOOT/ && cp $SRC/chain.efi $at/efi/mini/ || return 1
   echo "$uuid" >$at/efi/mini/data
-  echo 'timeout 0' >$at/efi/loader/loader.conf
   mac-update --entry "$version" "$uuid" >"$at/efi/loader/entries/macos-$version.conf" || return 1
+  for t in "${others[@]}"; do
+    IFS='|' read -r u p t <<<"$t"; i=$((i + 1))
+    printf 'title %s\nsort-key other%s\nefi /mini/chain.efi\noptions %s %s\n' "$t" $i "$u" "$p" >$at/efi/loader/entries/other-$i.conf || return 1
+  done
+  echo "timeout $((i ? 5 : 0))" >$at/efi/loader/loader.conf
   echo "XKB_DEFAULT_LAYOUT=$keys" >$at/data/state/mac/session.env
+  [[ ! -f $at/table.before ]] || cp $at/table.before $at/data/state/partitions-before.txt
   sync; umount $at/efi $at/data
 }
 # Firmware that takes no entry still starts EFI/BOOT/BOOTX64.EFI, so this one may fail.
 firmware() {
   local n
-  [[ -d /sys/firmware/efi/efivars ]] || return 0
-  mountpoint -q /sys/firmware/efi/efivars || mount -t efivarfs efivarfs /sys/firmware/efi/efivars
+  mountpoint -q /sys/firmware/efi/efivars || return 0
   for n in $(efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\*\{0,1\} macOS on a PC\b.*/\1/p'); do efibootmgr -q -b "$n" -B; done
-  efibootmgr -q -c -d "/dev/$disk" -p 1 -L "macOS on a PC" -l '\EFI\BOOT\BOOTX64.EFI' || echo "no boot entry was added"
+  efibootmgr -q -c -d "$disk" -p "$(get PARTN "$boot")" -L "macOS on a PC" -l '\EFI\BOOT\BOOTX64.EFI' || echo "no boot entry was added"
   return 0
 }
-step "Making the partitions..." partitions
-step "Formatting them..." formats
+case $how in
+  1)
+    [[ ! $from ]] || step "Making ${from#/dev/} smaller. This can take long: don't turn the PC off..." shrink
+    step "Making macOS's partitions..." two_partitions ;;
+  2) step "Making the partitions..." whole_disk ;;
+  3) same_partitions || no "macOS's partitions weren't found. Nothing was changed." ;;
+esac
+step "Formatting macOS's partitions..." formats
+mapfile -t others < <(loaders)
+# An encrypted Windows asks for its recovery key where another loader starts it: it is not in the menu.
+if lsblk -nro FSTYPE | grep -qx BitLocker; then
+  for i in "${!others[@]}"; do [[ ${others[$i]} != *'|Windows' ]] || { unset "others[$i]"; locked=1; }; done
+fi
 step "Copying the system..." copy
 step "Adding it to the PC's boot menu..." firmware
 : > /run/mac-install.done
 bold "Done. Take the stick out, then press Enter to restart the PC."
 echo "It then downloads macOS from Apple and installs it."
+((! ${#others[@]})) || { echo "Each start shows a menu for 5 seconds, with macOS and:"; printf '  - %s\n' "${others[@]##*|}"; }
+[[ ! $locked ]] || echo "Windows is encrypted (BitLocker), so start it from the PC's own boot menu: from this one, it would ask for its key."
 read -r _; systemctl reboot; sleep infinity

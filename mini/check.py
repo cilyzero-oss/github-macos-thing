@@ -7,17 +7,18 @@ IMAGES is Buildroot's (mini-build/output/images). OUT gets screenshots, the cons
 summary.txt. It answers the installer's questions with keys, and looks inside through a command line
 on the serial console, which systemd.debug_shell opens: the check adds that to its copies of the boot
 entries. The virtual machine has no graphics card that macOS could use, so it stops where macOS
-would be downloaded. Steps: install, start, keep, update, fallback (all, in that order).
+would be downloaded. Steps: install, start, keep, update, fallback, on a whole disk; beside, next to
+another system on its disk; menu, the start menu that gives; kinds, the other file systems (all, in that order).
 """
 import glob, json, os, re, shutil, socket, subprocess, sys, tarfile, threading, time, http.server, functools
 
 images, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
-steps = sys.argv[3:] or ["install", "start", "keep", "update", "fallback"]
+steps = sys.argv[3:] or ["install", "start", "keep", "update", "fallback", "beside", "menu", "kinds"]
 os.makedirs(out, exist_ok=True)
 stick0, = glob.glob(images + "/macos-pc-mini-*.img")
 tar, = glob.glob(images + "/macos-pc-mini-*.tar")
 version = re.search(r"mini-([\d.]+)\.img", stick0)[1]
-stick, disk = out + "/stick.img", out + "/disk.img"
+stick, disk, shared, kinds_disk = (f"{out}/{n}.img" for n in ("stick", "disk", "shared", "kinds"))
 kvm = os.access("/dev/kvm", os.W_OK)
 slow = 1 if kvm else 8
 ovmf = next(p for p in ("/usr/share/OVMF/OVMF_%s_4M.fd", "/usr/share/edk2/x64/OVMF_%s.4m.fd") if os.path.exists(p % "CODE"))
@@ -162,25 +163,41 @@ def session(vm):
     say("      " + vm.sh("systemd-analyze")[0].replace("\n", " | "))
 
 
-def install():
+def blank(image, size):
+    if os.path.exists(image):
+        os.remove(image)
+    subprocess.run(["truncate", "-s", size, image], check=True)
+
+
+def installer(name, *disks):
     subprocess.run(["cp", "--sparse=always", stick0, stick], check=True); open_shell(stick)
-    if os.path.exists(disk):
-        os.remove(disk)
-    subprocess.run(["truncate", "-s", "120G", disk], check=True)
-    vm = VM("install", stick, disk)
+    vm = VM(name, stick, *disks)
     check("the stick starts", vm.up())
     check("its installer opens", vm.until("pgrep -f bin/mac-install", 60))
-    time.sleep(4 * slow); vm.shot("install-1")
-    vm.type("anyway\n"); time.sleep(3 * slow); vm.shot("install-2-disks")
-    vm.type("vdb\n"); time.sleep(2 * slow); vm.shot("install-3-wrong-name")
-    check("a disk that isn't there changes nothing", vm.sh("lsblk -nro NAME /dev/vda")[0] == "vda")
-    vm.type("\n"); time.sleep(4 * slow); vm.type("anyway\n"); time.sleep(3 * slow)
-    vm.type("vda\n"); time.sleep(slow); vm.type("hu\n"); time.sleep(slow); vm.shot("install-4-confirm")
-    check("nothing is written before the second answer", vm.sh("lsblk -nro NAME /dev/vda")[0] == "vda")
-    vm.type("vda\n")
-    ok = vm.until("test -e /run/mac-install.done", 120); vm.shot("install-5-done")
+    time.sleep(4 * slow); vm.shot(name + "-1")
+    return vm
+
+
+def answer(vm, *lines):
+    for line in lines:
+        vm.type(line + "\n"); time.sleep(3 * slow)
+
+
+def finish(vm):
+    ok = vm.until("test -e /run/mac-install.done", 240); vm.shot(vm.name + "-done")
     check("it installs", ok, "" if ok else vm.sh("tail -n 12 /tmp/install.log")[0])
     check("the firmware has its entry", "macOS on a PC" in vm.sh("efibootmgr")[0])
+
+
+def install():
+    blank(disk, "120G")
+    vm = installer("install", disk)
+    answer(vm, "anyway"); vm.shot("install-2-disks")
+    answer(vm, "9"); vm.shot("install-3-wrong-number")
+    check("a choice that isn't there changes nothing", vm.sh("lsblk -nro NAME /dev/vda")[0] == "vda")
+    answer(vm, "", "anyway", "2", "1", "hu"); vm.shot("install-4-confirm")
+    check("nothing is written before the last answer", vm.sh("lsblk -nro NAME /dev/vda")[0] == "vda")
+    answer(vm, "vda"); finish(vm)
     say("      " + vm.sh("free -m | awk '/Mem/{print \"memory in use: \" $3 \" MB\"}'")[0])
     vm.off(); open_shell(disk)
 
@@ -269,6 +286,79 @@ def fallback():
     ok = vm.up(120)
     check("a version that can't start gives way to the one before", ok and "mini.version=" in (line := vm.sh("cat /proc/cmdline")[0]) and "20990202" not in line)
     vm.off()
+
+
+# Another system's files, spread over its partition, and whether they are still the same.
+FILL = "for d in a b c d e f g h; do mkdir /mnt/$d; cp -r /usr/share/X11 /mnt/$d/; dd if=/dev/urandom of=/mnt/$d/big bs=1M count=8 2>/dev/null; done; (cd /mnt; find . -type f ! -name sums | xargs sha256sum > /mnt/sums); umount /mnt"
+SAME = "mount -o ro {0} /mnt && (cd /mnt && test $(wc -l < sums) -gt 100 && sha256sum -s -c sums); s=$?; umount /mnt; (exit $s)"
+
+
+def beside():
+    """A disk as a Linux has it: a boot partition, and all the rest its own."""
+    blank(shared, "400G")
+    vm = installer("beside", shared)
+    vm.sh("printf 'label: gpt\\nsize=1GiB, type=U, name=EFI\\ntype=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name=root, attrs=GUID:59\\n' | sfdisk /dev/vda && udevadm settle && mkfs.fat -F 32 /dev/vda1 && mkfs.ext4 -q -F -L arch /dev/vda2")
+    # The other system: a systemd-boot of its own, and a Linux that ends in a command line on the serial console.
+    vm.sh("mount /dev/vda1 /mnt && mkdir -p /mnt/EFI/systemd /mnt/loader/entries && cp /efi/EFI/BOOT/BOOTX64.EFI /mnt/EFI/systemd/systemd-bootx64.efi && cp /efi/mini/*/linux /efi/mini/*/initrd /mnt/ && printf 'title Arch Linux\\nlinux /linux\\ninitrd /initrd\\noptions console=ttyS0 rdinit=/bin/sh other.system\\n' > /mnt/loader/entries/arch.conf; umount /mnt")
+    check("the other system is made", vm.sh("mount /dev/vda2 /mnt && " + FILL, 240)[1] == 0)
+    before = vm.sh("sfdisk -d /dev/vda | grep -E 'label-id|vda[12] '")[0]
+    boot = vm.sh("lsblk -dnro PARTUUID /dev/vda1")[0]
+    open(out + "/boot-uuid", "w").write(boot)
+    answer(vm, "anyway", "1"); time.sleep(10 * slow); vm.shot("beside-2-places")
+    answer(vm, "1", "150", "hu"); vm.shot("beside-3-confirm")
+    check("nothing is written before the last answer", vm.sh("sfdisk -d /dev/vda | grep -E 'label-id|vda[12] '")[0] == before)
+    answer(vm, "yes"); finish(vm)
+    after = vm.sh("sfdisk -d /dev/vda | grep -E 'label-id|vda[12] '")[0]
+    sizes = [int(n) * 512 / 1e9 for n in re.findall(r"vda2 .*?size= *(\d+)", before + after)]
+    check("the other partitions keep their place, UUID, kind and name", re.sub(r"(vda2 .*?size=) *\d+", r"\1", before) == re.sub(r"(vda2 .*?size=) *\d+", r"\1", after), after)
+    check("the other system gave 150 GB", len(sizes) == 2 and abs(sizes[0] - sizes[1] - 150) < 1, str(sizes))
+    text, status = vm.sh("e2fsck -f -n /dev/vda2 && " + SAME.format("/dev/vda2"), 240)
+    check("its file system is sound, and every file is the same", status == 0, text[-300:] if status else "")
+    vm.off()
+
+
+def menu():
+    """The disk that beside left: its menu starts the other system, and macOS by itself."""
+    boot = open(out + "/boot-uuid").read()
+    vm = VM("beside-menu", shared)
+    end = time.time() + 90 * slow
+    while b"Arch Linux" not in vm.buf and time.time() < end:
+        time.sleep(0.1)
+    vm.cmd("send-key", keys=[{"type": "qcode", "data": "down"}]); time.sleep(1); vm.shot("beside-4-menu")
+    vm.type("\n")
+    while b"~ # " not in vm.buf and time.time() < end:
+        time.sleep(0.1)
+    check("the menu starts the other system", "other.system" in vm.sh("mount -t proc p /proc; cat /proc/cmdline")[0])
+    told = vm.sh("mount -t sysfs s /sys; mount -t efivarfs e /sys/firmware/efi/efivars; cat /sys/firmware/efi/efivars/LoaderDevicePartUUID-* | tr -cd 'A-F0-9a-f-'")[0]
+    check("which is told of its own boot partition", told.lower().endswith(boot.lower()) and boot != "", f"{told[-36:]} for {boot}")
+    vm.p.kill(); vm.p.wait()
+
+    open_shell(shared)
+    vm = VM("beside-start", shared); session(vm); vm.off()
+
+
+def kinds():
+    """btrfs and Windows' NTFS get smaller too, and macOS can be installed again in its place."""
+    blank(kinds_disk, "450G")
+    vm = installer("kinds", kinds_disk)
+    vm.sh("printf 'label: gpt\\nsize=220GB\\ntype=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7\\n' | sfdisk /dev/vda && udevadm settle && mkfs.btrfs -q /dev/vda1 && mkfs.ntfs -Q -q /dev/vda2", 120)
+    check("the btrfs partition is made", vm.sh("mount /dev/vda1 /mnt && " + FILL, 240)[1] == 0)
+    check("the NTFS partition is made", vm.sh("for n in 1 2 3 4 5 6; do dd if=/dev/urandom of=/tmp/n$n bs=1M count=8 2>/dev/null; ntfscp -q /dev/vda2 /tmp/n$n n$n || break; done; ntfscat /dev/vda2 n6 | cmp - /tmp/n6", 240)[1] == 0)
+    # The script itself, with its answers from a file; it can't restart the machine here.
+    vm.sh("systemctl() { :; }; sleep() { [ $1 != infinity ] || exit; command sleep $1; }; export -f systemctl sleep; run() { rm -f /run/mac-install.done; printf '%s\\n' \"$@\" | TERM=dumb mac-install > /tmp/run.log 2>&1; test -e /run/mac-install.done; }")
+    def run(what, *answers):
+        ok = vm.sh("run " + " ".join(answers), 300)[1] == 0
+        check(what, ok, "" if ok else vm.sh("tail -n 25 /tmp/run.log")[0])
+    run("btrfs gives room", "anyway", "1", "1", "190", "us", "yes")
+    text, status = vm.sh("btrfs check --readonly /dev/vda1 && " + SAME.format("/dev/vda1"), 240)
+    check("it is sound, and every file is the same", status == 0, text[-300:] if status else "")
+    vm.sh("sfdisk -d /dev/vda > /tmp/table")
+    run("macOS is installed again in its place", "anyway", "3", "1", "us", "vda")
+    check("the partitions are as they were", vm.sh("sfdisk -d /dev/vda | cmp - /tmp/table")[1] == 0)
+    run("NTFS gives room", "anyway", "1", "1", "110", "us", "yes")
+    text, status = vm.sh("ntfsresize --info --force /dev/vda2 && for n in 1 2 3 4 5 6; do ntfscat -f /dev/vda2 n$n 2>/dev/null | cmp - /tmp/n$n || exit_=1; done; test -z \"$exit_\"", 240)
+    check("it is sound, and every file is the same", status == 0, text[-300:] if status else "")
+    vm.sh("unset -f systemctl sleep"); vm.off()
 
 
 if __name__ == "__main__":

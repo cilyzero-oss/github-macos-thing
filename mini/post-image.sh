@@ -34,6 +34,14 @@ echo "$v $(sha256sum < "$images/macos-pc-mini-$v.tar" | cut -d' ' -f1)" > "$imag
 # --- The stick: one FAT partition.
 esp=$tmp/esp; mkdir -p "$esp"/{EFI/BOOT,loader/entries,mini}
 cp "$images/efi-part/EFI/BOOT/bootx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI"
+# What the menu starts other systems with; the installer copies it.
+cc=("$host"/bin/*-linux-gnu-gcc) efi=$STAGING_DIR/usr
+"${cc[0]}" -I"$efi/include/efi" -I"$efi/include/efi/x86_64" -DGNU_EFI_USE_MS_ABI -O2 -Wall -Werror -ffreestanding -fpic -fshort-wchar \
+  -fno-stack-protector -fno-stack-check -fcf-protection=none -mno-red-zone -maccumulate-outgoing-args -c "$here/chain.c" -o "$tmp/chain.o"
+"${cc[0]/%gcc/ld}" -nostdlib -znocombreloc -shared -Bsymbolic -T "$efi/lib/elf_x86_64_efi.lds" "$efi/lib/crt0-efi-x86_64.o" \
+  "$tmp/chain.o" -L"$efi/lib" -lefi -lgnuefi -o "$tmp/chain.so"
+"${cc[0]/%gcc/objcopy}" -j .text -j .sdata -j .data -j .rodata -j .dynamic -j .dynsym -j '.rel*' -j .reloc \
+  -O efi-app-x86_64 --subsystem=10 "$tmp/chain.so" "$esp/mini/chain.efi"
 mv "$dir" "$esp/mini/$v"; echo "$v" > "$esp/mini/installer"
 echo 'timeout 3' > "$esp/loader/loader.conf"
 cat > "$esp/loader/entries/install.conf" <<E
