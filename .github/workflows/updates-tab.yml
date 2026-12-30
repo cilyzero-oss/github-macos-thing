@@ -1,4 +1,4 @@
-# The "PC Updates" tab of the Mac's System Settings (os/updates/pane): built and opened on macOS 27 with
+# The "PC Updates" tab of the Mac's System Settings (os/updates/pane): built and opened on macOS 27 and 26 with
 # a stand-in for the PC. It keeps the tab and pictures of it on the run's page; os/updates/tab.tgz is
 # such a tab.tgz, committed by hand.
 name: System Settings tab
@@ -12,13 +12,13 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: updates-tab-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   tab:
-    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [xcode-27, macos-26] # macOS 27 and 26
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,6 +31,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: tab
+          name: tab-${{ matrix.mac }}
           path: out/
           retention-days: 7
