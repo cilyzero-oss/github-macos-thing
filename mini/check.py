@@ -454,10 +454,15 @@ def again(image=shared, name="again", choice="4"):
 def wifi():
     """Joins networks that the kernel only pretends (mac80211_hwsim), with iwd as their access points."""
     vm = installer("wifi")
-    # iwd makes the devices anew, so that their numbers can be others than 0 to 3.
+    # iwd makes the devices anew, so that their numbers can be others than 0 to 5, and one can get lost
+    # between them where that goes fast: there are more than are needed, and they are counted once they stay.
     known = "busctl --json=short call net.connman.iwd / org.freedesktop.DBus.ObjectManager GetManagedObjects | jq -r '.data[0][][\"net.connman.iwd.Device\"].Name.data // empty' | sort"
-    vm.sh("modprobe mac80211_hwsim radios=4"); vm.until(f"test $({known} | wc -l) = 4", 30); time.sleep(2)
-    own, *points = vm.sh(known)[0].split()
+    vm.sh("modprobe mac80211_hwsim radios=6")
+    devices = f"a=$({known}); sleep 4; b=$({known}); test \"$a\" = \"$b\" && test $(echo \"$a\" | wc -l) -ge 4"
+    ok = vm.until(devices, 40); own, *points = vm.sh(known)[0].split() or [""]
+    check("there are devices to pretend with", ok and len(points) > 2, "" if ok else vm.sh("ls /sys/class/net; iwctl device list; journalctl -b -u iwd -o cat --no-pager | tail -n 20")[0])
+    if len(points) < 3:
+        vm.off(); return
     names = ["Plain-1234", "Two  spaces 5G", "Kávé & \"Tea\""]
     for n, name in enumerate(names):
         w = points[n]
