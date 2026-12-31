@@ -5,8 +5,8 @@ name: Mini Linux
 on:
   workflow_dispatch:
   push:
-    branches: [mini-linux]
-    paths: [mini/**, os/pkg/mac-settings/**, os/updates/**, mac, .github/workflows/mini.yml]
+    branches: [mini-linux, mini-drives]
+    paths: [mini/**, os/pkg/mac-settings/**, os/updates/**, os/drives/nfs.py, os/dualboot/mount-drives, mac, .github/workflows/mini.yml]
 
 permissions:
   contents: read
@@ -120,7 +120,7 @@ jobs:
       fail-fast: false
       matrix:
         steps:
-          - install start keep update fallback
+          - install start keep drives update fallback
           - folder folder_start
           - beside menu again
           - wifi kinds
