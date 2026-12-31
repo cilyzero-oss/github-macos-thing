@@ -21,6 +21,9 @@ ln -sf /opt/reims-vgpu/bin/reims-ctl /opt/reims-vgpu/bin/reims-ctl-gui "$target/
 install -m755 "$repo/mac" "$target/usr/bin/mac"
 install -m755 "$pkg/mac-settings/mac-session" "$lib/mac-session"
 install -m644 "$pkg/mac-settings/mac-performance.service" "$target/etc/systemd/system/mac-performance.service"
+# The PC's drives in the Mac's Finder (`mac drives`, mac-drives.service).
+install -m755 "$repo/os/dualboot/mount-drives" "$lib/mount-drives"
+install -m644 "$repo/os/drives/nfs.py" "$lib/nfs.py"
 # The Mac's PC Updates tab asks this (mac-updates.service).
 install -d "$target/usr/lib/mac-updates"
 install -m755 "$repo/os/updates/mac-updates" "$target/usr/lib/mac-updates/"

@@ -117,8 +117,9 @@ BR2_PACKAGE_LESS=y
 BR2_PACKAGE_USBUTILS=y
 BR2_PACKAGE_PCIUTILS=y
 
-# For the Mac's PC Updates tab (os/updates/mac-updates).
+# For the Mac's PC Updates tab (os/updates/mac-updates), and the drives in its Finder (os/drives/nfs.py).
 BR2_PACKAGE_PYTHON3=y
+BR2_PACKAGE_PYTHON3_SQLITE=y
 
 # Wi-Fi and Bluetooth.
 BR2_PACKAGE_IWD=y

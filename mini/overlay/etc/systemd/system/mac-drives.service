@@ -1,0 +1,17 @@
+[Unit]
+Description=This PC's other drives, for the Mac's Finder
+# The installer's stick leaves the PC's drives alone.
+ConditionPathExists=!/etc/mini-install
+# The Mac doesn't wait for them: Finder has each one within seconds of its being mounted.
+After=local-fs.target mac-session.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# A hard disk can take a while to show up.
+ExecStartPre=-/usr/bin/udevadm settle --timeout=30
+ExecStart=/usr/lib/mac-session/mount-drives mac
+TimeoutStartSec=5min
+
+[Install]
+WantedBy=multi-user.target

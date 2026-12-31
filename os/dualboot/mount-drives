@@ -8,11 +8,12 @@
 # repairs nothing, and leaves alone what is mounted, encrypted, part of an array or set up in fstab.
 # What a sleeping system still holds must not be written: with a hibernated Linux on any drive it mounts
 # nothing, and with a Windows that hibernated, or shut down with its Fast Startup, or one whose
-# drive can't be read, Windows' drives can only be read. Part of macOS on a PC, GPL-2.0-or-later OR
+# drive can't be read, Windows' drives can only be read. A partition that has a Linux on it, or the Mac of
+# the mini Linux (mini/), is left out: those are systems, not somewhere to keep files. Part of macOS on a PC, GPL-2.0-or-later OR
 # LGPL-3.0-or-later.
 set -uo pipefail
 user=${1:?usage: mount-drives USER [FOLDER]}; to=${2:-/run/media/$user}
-home=$(getent passwd "$user" | cut -d: -f6); uid=$(id -u "$user") || exit 1; gid=$(id -g "$user")
+home=$({ getent passwd "$user" || grep "^$user:" /etc/passwd; } 2>/dev/null | head -n 1 | cut -d: -f6); uid=$(id -u "$user") || exit 1; gid=$(id -g "$user")
 [[ -s ${home:?}/.local/share/reims-ctl/drives ]] || exit 0
 
 # What is on the device itself, and not what udev has made of it, which may be still at it this early.
@@ -33,22 +34,34 @@ put() {
   rmdir "$at"; return 1
 }
 
+# Whether the drive at $1 has a Linux on it, as btrfs has it too, in a subvolume.
+system() {
+  local at f
+  for at in "$1" "$1"/{@,@rootfs,root}; do
+    for f in "$at"/{etc,usr/lib}/os-release; do [[ ! -e $f && ! -L $f ]] || return 0; done
+  done
+  return 1
+}
+
 [[ -d $to ]] || install -d -m 750 -o root -g "$gid" "$to"
 asleep=; if grep -qx BitLocker <<<"$kinds"; then asleep=1; fi
-windows=()
+windows=() ntfs=uid=$uid,gid=$gid,iocharset=utf8
 while read -r d; do
   [[ -z $(lsblk -dnro MOUNTPOINTS "$d" | tr -d '[:space:]') ]] && ! grep -qxF "$d" <<<"$fstab" || continue
   # One that something is made of: a disk with partitions, an array's member, an open LUKS container.
   [[ $(lsblk -nrpo NAME "$d" | wc -l) == 1 ]] || continue
   case $(of "$d" TYPE) in
-    ext[234] | btrfs | xfs | f2fs) put "$d" "$(of "$d" TYPE)" rw || true ;;
+    ext[234] | btrfs | xfs | f2fs)
+      [[ $(of "$d" LABEL) != macos-data && $(of "$d" PART_ENTRY_NAME) != macos-data ]] || continue
+      put "$d" "$(of "$d" TYPE)" rw || continue
+      if system "$at"; then echo "$d has a Linux on it, so it is left out."; umount "$at" && rmdir "$at"; fi ;;
     ntfs)
       # Not Windows' recovery partition.
       [[ $(of "$d" PART_ENTRY_TYPE) != de94bba4-06d1-4d40-a16a-bfd50179d6ac ]] || continue
-      if put "$d" ntfs3 "ro,uid=$uid,gid=$gid"; then
+      if put "$d" ntfs3 "ro,$ntfs"; then
         windows+=("$d" "$at")
         # Its first four bytes are 0 once Windows has woken up.
-        file=$(find "$at" -maxdepth 1 -iname hiberfil.sys -print -quit)
+        file=$(shopt -s nullglob nocaseglob; f=("$at"/hiberfil.sy[s]); echo "${f[0]:-}")
         if [[ $file && $(head -c 4 "$file" | tr -d '\000') ]]; then asleep=1; fi
       else asleep=1; fi ;;
   esac
@@ -57,8 +70,8 @@ if [[ ! $asleep ]]; then
   for ((i = 0; i < ${#windows[@]}; i += 2)); do
     # A drive that was not shut down properly refuses this, and stays as it is.
     d=${windows[i]} at=${windows[i + 1]}
-    if umount "$at"; then timeout 60 mount -t ntfs3 -o "nosuid,nodev,rw,uid=$uid,gid=$gid" "$d" "$at" ||
-      mount -t ntfs3 -o "nosuid,nodev,ro,uid=$uid,gid=$gid" "$d" "$at" || rmdir "$at"; fi
+    if umount "$at"; then timeout 60 mount -t ntfs3 -o "nosuid,nodev,rw,$ntfs" "$d" "$at" ||
+      mount -t ntfs3 -o "nosuid,nodev,ro,$ntfs" "$d" "$at" || rmdir "$at"; fi
   done
 elif ((${#windows[@]})); then echo "Windows may be hibernated, so its drives can only be read."; fi
 exit 0

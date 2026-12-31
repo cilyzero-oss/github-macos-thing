@@ -55,6 +55,11 @@ at `/boot`:
 - **PC Updates**, a tab in the Mac's System Settings, installs newer versions by itself, or when you say
   so; the Mac uses one from its next restart. Its installer shows up in the Mac's Finder about three
   minutes after a start, on a disc called Files.
+- **The PC's other drives** show up in the Mac's Finder once `mac drives on` was run in the terminal (below)
+  and **Add PC Updates**, the installer from above, was opened in the Mac. The Mac can then change and
+  delete files there; `mac drives read-only` lets it only read, and `mac drives off` ends it. Windows'
+  drives can only be read until Windows was shut down fully. Encrypted drives, and partitions with a
+  Linux on them, are left out.
 - `sudo mac-update` in its terminal gets a newer version (`mac-update FILE` takes one from a file). The
   old one stays; if the new one fails to start three times, the PC goes back to it.
 - While macOS runs: Ctrl+Alt+Win, then Win+W for Wi-Fi or Win+Enter for a terminal.

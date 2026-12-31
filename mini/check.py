@@ -7,19 +7,19 @@ IMAGES is Buildroot's (mini-build/output/images). OUT gets screenshots, the cons
 summary.txt. It answers the installer's questions with keys, and looks inside through a command line
 on the serial console, which systemd.debug_shell opens: the check adds that to its copies of the boot
 entries. The virtual machine has no graphics card that macOS could use, so it stops where macOS
-would be downloaded. Steps: install, start, keep, update, fallback, on a whole disk; folder and folder_start,
+would be downloaded. Steps: install, start, keep, drives, update, fallback, on a whole disk, drives with a second one beside it; folder and folder_start,
 in a folder of another system's partition; beside, next to it in space of its own; menu, the start menu that gives; again,
 the stick's update of it; wifi, networks that are only pretended; kinds, the other file systems (all, in that order).
 """
 import glob, json, os, re, shutil, socket, subprocess, sys, tarfile, threading, time, http.server, functools
 
 images, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
-steps = sys.argv[3:] or ["install", "start", "keep", "update", "fallback", "folder", "folder_start", "beside", "menu", "again", "wifi", "kinds"]
+steps = sys.argv[3:] or ["install", "start", "keep", "drives", "update", "fallback", "folder", "folder_start", "beside", "menu", "again", "wifi", "kinds"]
 os.makedirs(out, exist_ok=True)
 stick0, = glob.glob(images + "/macos-pc-mini-*.img")
 tar, = glob.glob(images + "/macos-pc-mini-*.tar")
 version = re.search(r"mini-([\d.]+)\.img", stick0)[1]
-stick, disk, shared, kinds_disk, folder_disk = (f"{out}/{n}.img" for n in ("stick", "disk", "shared", "kinds", "folder"))
+stick, disk, shared, kinds_disk, folder_disk, drives_disk = (f"{out}/{n}.img" for n in ("stick", "disk", "shared", "kinds", "folder", "drives"))
 kvm = os.access("/dev/kvm", os.W_OK)
 slow = 1 if kvm else 8
 ovmf = next(p for p in ("/usr/share/OVMF/OVMF_%s_4M.fd", "/usr/share/edk2/x64/OVMF_%s.4m.fd") if os.path.exists(p % "CODE"))
@@ -303,6 +303,37 @@ def serve():
     h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=out); h.log_message = lambda *a: None
     s = http.server.ThreadingHTTPServer(("127.0.0.1", 8123), h); threading.Thread(target=s.serve_forever, daemon=True).start()
     return s
+
+
+def drives():
+    """The PC's other drives, for the Mac's Finder (`mac drives`). check-drives.sh has the parts."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    shutil.copy(here + "/check-drives.sh", out); shutil.copy(here + "/../os/drives/check-pc.py", out)
+    blank(drives_disk, "4G"); s = serve()
+
+    def begin(name):
+        vm = VM(name, disk, drives_disk); check("it starts", vm.up())
+        check("the check is copied in", vm.sh("export LANG=C.UTF-8; cd /tmp && curl -fsS --retry 30 --retry-delay 2 --retry-all-errors -O http://10.0.2.2:8123/check-drives.sh -O http://10.0.2.2:8123/check-pc.py && cp check-pc.py /usr/lib/mac-session/", 90)[1] == 0)
+        return vm
+
+    def part(vm, name, what, timeout=60):
+        text, status = vm.sh(f"bash /tmp/check-drives.sh {name}", timeout)
+        check(what, status == 0, text[-900:] if status else "")
+    vm = begin("drives")
+    part(vm, "make", "the other drives are made", 240)
+    vm.until("systemctl is-active mac-drives", 60)
+    part(vm, "off", "they are left alone until it is turned on")
+    part(vm, "on", "it is turned on", 120)
+    part(vm, "list", "Windows' drive can be written, the unclean one read, and other systems are left out")
+    part(vm, "serve", "the Mac is told of them")
+    part(vm, "write", "the Mac's files arrive on Windows' drive", 300)
+    part(vm, "same", "the files that were there are the same")
+    check("it turns off", vm.off())
+    vm = begin("drives-again")
+    part(vm, "again", "they are there after a restart, and were left clean", 120)
+    part(vm, "same", "the files are still the same")
+    part(vm, "asleep", "with a sleeping Windows its drives are only read", 120)
+    check("it turns off", vm.off()); s.shutdown(); s.server_close()
 
 
 def update(disk=disk):

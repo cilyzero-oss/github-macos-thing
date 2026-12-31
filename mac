@@ -91,16 +91,18 @@ need() { command -v reims-ctl >/dev/null || { echo "Run  ./mac setup       first
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}/reims-ctl
 SHARED=$DATA/drives   # "on" or "read-only"; no file where it is off
 NFS=$HERE/os/drives/nfs.py; [[ -f $NFS ]] || NFS=/usr/lib/mac-session/nfs.py
+MOUNTS=/usr/lib/mac-session/mount-drives   # the mini Linux (mini/) has it, where nothing else mounts drives
 smbd() { PATH=$PATH:/usr/sbin:/usr/local/sbin type -P smbd; }
 
 # The drives, a line each: r or w, the filesystem, the name, the folder, with tabs between. Those are the
 # mounted disks other than the system's own, as far as this user may open them.
 drives() {
-  local root source at kind options name base n taken=' ' seen=' '
+  local root own source at kind options name base n taken=' ' seen=' '
   root=$(findmnt -nro SOURCE /); root=${root%%\[*}
+  own=$(findmnt -nro SOURCE -T "$HOME" | tail -n 1) || own=$root; own=${own%%\[*}   # its folders can be on another
   while read -r source at kind options; do
     source=$(printf %b "$source"); at=$(printf %b "$at")
-    [[ $source == /dev/* && ${source%%\[*} != "$root" && $kind != @(squashfs|overlay|swap) ]] || continue
+    [[ $source == /dev/* && ${source%%\[*} != "$root" && ${source%%\[*} != "$own" && $kind != @(squashfs|overlay|swap) ]] || continue
     case $at in
       / | /home | /srv | /opt | /root | /boot | /boot/* | /efi | /efi/* | /usr | /usr/* | /var | /var/* | /nix | /nix/* | /etc | /etc/* | /tmp | /tmp/* | /snap/* | /home/.snapshots*) continue ;;
       /run/media/*) ;;
@@ -208,7 +210,8 @@ drives_sync() {
   while [[ $rest == *"$start"* ]]; do new=${rest#*"$start"}; rest=${rest%%"$start"*}${new#*\'}; done
   read -ra port <<<"$rest"; [[ $rest == *[\'\"]* ]] || rest=${port[*]}   # without the spaces left over
   rest=${rest#"${rest%%[! ]*}"}; rest=${rest%"${rest##*[! ]}"}; new=$rest
-  if [[ -s $SHARED ]] && grep -qE '^ *network  *user' <<<"$shown"; then
+  # In the mini Linux always, so that turning it on needs no restart of the Mac.
+  if [[ -s $SHARED || -x $MOUNTS ]] && grep -qE '^ *network  *user' <<<"$shown"; then
     new+=" ${start}2049-cmd:bash $HERE/mac drives serve'"
     if smbd >/dev/null; then new+=" ${start}445-cmd:bash $HERE/mac drives serve smb'"; fi
   fi
@@ -218,17 +221,21 @@ drives_sync() {
 
 drives_say() {
   local rw kind name at any='' mode=off
+  local self=./mac; [[ ! -x $MOUNTS ]] || self=mac
   if [[ -s $SHARED ]]; then mode=$(cat "$SHARED"); fi
   echo "This PC's drives in the Mac's Finder: $mode"
   while IFS=$'\t' read -r rw kind name at; do
-    any=1; printf '  %-20s %s%s\n' "$name" "$at" "$([[ $rw == w && $mode != read-only ]] || echo '  (the Mac can only read it)')"
+    any=1; printf '  %-20s %s%s\n' "$name" "$at" "$([[ $rw == w && $mode != read-only ]] || echo "  (the Mac can only read it$([[ $rw$kind != rntfs* || $mode == read-only ]] || echo ': Windows has to be shut down fully first'))")"
   done < <(drives)
-  [[ $any ]] || echo "  No other drive is mounted now. Open it once in your file manager, then look again."
-  if [[ $mode == off ]]; then echo "Turn it on with:  ./mac drives on"; return; fi
-  echo "They show up in the Mac's Finder by themselves once Add PC Updates was opened in the Mac (./mac updates)."
+  if [[ ! $any && -x $MOUNTS ]]; then
+    if [[ $mode == off ]]; then echo "  They are looked for once this is on."; else echo "  None was found that can be shared. A drive that is encrypted, or has a Linux on it, is left out."; fi
+  elif [[ ! $any ]]; then echo "  No other drive is mounted now. Open it once in your file manager, then look again."; fi
+  if [[ $mode == off ]]; then echo "Turn it on with:  $self drives on"; return; fi
+  echo "They show up in the Mac's Finder by themselves once Add PC Updates was opened in the Mac$([[ -x $MOUNTS ]] || echo " (./mac updates)")."
 }
 
 drives_set() {
+  local had; had=$(reims-ctl show "$NAME" 2>/dev/null | sed -n 's/^ *extra args  *//p') || true
   case $1 in
     on | read-only)
       [[ $HERE != *[[:space:]\'\"\\]* ]] || { echo "This needs a folder without spaces or quotes in its name: move $HERE" >&2; exit 1; }
@@ -237,10 +244,12 @@ drives_set() {
     off) rm -f "$SHARED" ;;
     *) usage >&2; exit 2 ;;
   esac
+  if [[ $1 != off && -x $MOUNTS ]]; then sudo -n "$MOUNTS" "$(id -un)" || true; fi
   drives_sync; drives_say
   if installed && [[ $1 != off && $(reims-ctl show "$NAME" 2>/dev/null) != *guestfwd=tcp:10.0.2.4:2049* ]]; then
     echo "This Mac can't have them: that needs its network on, and not Bridge." >&2; exit 1; fi
-  echo "It counts from the Mac's next start."
+  if [[ $had == *guestfwd=tcp:10.0.2.4:2049* && -x $MOUNTS ]]; then echo "It counts within a minute."
+  else echo "It counts from the Mac's next start."; fi
 }
 
 # A PC set up from the USB installer runs nothing but the Mac, which gets what the PC has: a CPU for
